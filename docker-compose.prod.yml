@@ -1,0 +1,51 @@
+name: beeftv-prod
+
+services:
+  backend:
+    image: ${BEEFTV_REGISTRY:-registry.cn-shanghai.aliyuncs.com}/${BEEFTV_IMAGE_NAMESPACE:-zhike}/cg-beeftv-backend:${BEEFTV_VERSION:?请从 VERSION 设置 BEEFTV_VERSION}
+    platform: ${BEEFTV_PLATFORM:-linux/amd64}
+    environment:
+      CANVAS_BACKEND_ADDR: ":8080"
+      CANVAS_BACKEND_DATA_DIR: /data/platform
+      CANVAS_DATABASE_DRIVER: sqlite
+      CANVAS_PUBLIC_ORIGIN: ${CANVAS_PUBLIC_ORIGIN:?请设置正式 HTTPS 域名来源}
+      CANVAS_CORS_ORIGINS: ${CANVAS_PUBLIC_ORIGIN:?请设置正式 HTTPS 域名来源}
+      CANVAS_SHUTDOWN_TIMEOUT: ${CANVAS_SHUTDOWN_TIMEOUT:-10m}
+      CANVAS_WORKER_CONCURRENCY: ${CANVAS_WORKER_CONCURRENCY:-3}
+      CANVAS_CHANNEL_CONCURRENCY: ${CANVAS_CHANNEL_CONCURRENCY:-3}
+      CANVAS_ALLOW_PRIVATE_UPSTREAMS: ${CANVAS_ALLOW_PRIVATE_UPSTREAMS:-false}
+      CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS: ${CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS:-}
+      GIN_MODE: release
+      TZ: Asia/Shanghai
+    volumes:
+      - platform-data:/data
+    init: true
+    restart: unless-stopped
+    stop_grace_period: ${CANVAS_SHUTDOWN_TIMEOUT:-10m}
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+  web:
+    image: ${BEEFTV_REGISTRY:-registry.cn-shanghai.aliyuncs.com}/${BEEFTV_IMAGE_NAMESPACE:-zhike}/cg-beeftv-web:${BEEFTV_VERSION:?请从 VERSION 设置 BEEFTV_VERSION}
+    platform: ${BEEFTV_PLATFORM:-linux/amd64}
+    ports:
+      # 默认由宿主机上的 HTTPS 网关反代到此地址。
+      - "${BEEFTV_BIND_ADDRESS:-127.0.0.1}:${BEEFTV_WEB_PORT:-3000}:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    init: true
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"
+
+volumes:
+  platform-data:
+    # 更新时保持卷名不变；新部署不得复用已有单人工作区卷。
+    name: ${BEEFTV_DATA_VOLUME:-beeftv-prod-platform-data}

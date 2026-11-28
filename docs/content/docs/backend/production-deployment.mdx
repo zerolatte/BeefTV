@@ -1,0 +1,123 @@
+---
+title: 生产镜像与部署
+description: Windows 构建推送版本镜像，在 Linux 服务器部署双容器平台
+---
+
+# 生产镜像与部署
+
+生产平台由 `cg-beeftv-web`（Nginx 与前端静态文件）和 `cg-beeftv-backend`（Go、SQLite、媒体工具与预置协议包）两个镜像组成。使用根目录 `build_prod.bat` 构建并推送，服务器通过 `docker-compose.prod.yml` 拉取同版本镜像，不需要源码、Bun 或 Go。
+
+## 构建与推送
+
+构建机需要 Docker Desktop，启用 Linux 容器模式。默认推送到阿里云上海仓库的 `zhike` 命名空间；先在镜像仓库中创建 `cg-beeftv-web`、`cg-beeftv-backend` 仓库，并给构建账号配置推送权限。
+
+在 Windows 项目目录执行：
+
+```powershell
+# 检查即将执行的镜像名称与命令，不产生构建或推送。
+.\build_prod.bat -DryRun
+
+# 按提示登录，然后构建并推送两个镜像。
+.\build_prod.bat
+
+# Docker 已登录时复用现有凭据。
+.\build_prod.bat -SkipLogin
+```
+
+镜像标签原样读取根目录 `VERSION`，包括已有的 `v` 前缀，不额外追加 `-prod`，也不推送 `latest`。该版本通过 `BUILD_VERSION` 同时注入前后端构建。依赖安装和协议包生成均在现有 Dockerfile 中完成，不需要手动复制前端产物。
+
+可指定 `-Registry`、`-Namespace`、`-Platform linux/amd64|linux/arm64`、`-RegistryUsername` 和 `-GoProxy`。默认架构是 `linux/amd64`；改用 ARM64 时，构建机必须支持对应的 Docker 跨架构构建，服务器 `.env.prod` 的 `BEEFTV_PLATFORM` 也需一致。用户名可通过 `DOCKER_REGISTRY_USERNAME` 提供，密码由 Docker 交互读取；无人值守环境先使用 CI 凭据与 `docker login --password-stdin` 登录，再传 `-SkipLogin`。
+
+脚本从自身位置定位仓库，可从其他目录调用。任何检查、登录、构建或推送失败均以非零退出码结束；两个镜像都构建成功后才开始推送。仓库不支持双镜像原子推送：若第二个推送失败，修复后重新执行，确认两者均成功后再部署。正式发布使用新版本标签，避免覆盖已部署版本。
+
+## 首次部署
+
+服务器需要 Docker Engine、Compose v2（支持 `up --wait`），以及配置好域名和证书的 HTTPS 反向代理。将同一次发布的 `docker-compose.prod.yml`、`.env.prod.example`、`VERSION` 复制到服务器部署目录。
+
+```bash
+cp .env.prod.example .env.prod
+printf '\nBEEFTV_VERSION=%s\n' "$(tr -d '\r\n' < VERSION)" >> .env.prod
+chmod 600 .env.prod
+vi .env.prod
+```
+
+将 `CANVAS_PUBLIC_ORIGIN` 改为实际 HTTPS 域名来源，如 `https://studio.example.com`，不带路径或末尾斜杠。仓库、命名空间、架构应与构建参数一致。默认入口是 `127.0.0.1:3000`，供宿主机网关访问；不同主机或容器网关应按实际网络设置 `BEEFTV_BIND_ADDRESS` 并限制入口访问。后端 8080 不发布到宿主机。
+
+```bash
+# 登录生产配置使用的镜像仓库，交互输入拉取账号与密码。
+docker login registry.cn-shanghai.aliyuncs.com
+
+# 校验配置并拉取两个相同版本的镜像。
+docker compose --env-file .env.prod -f docker-compose.prod.yml config --quiet
+docker compose --env-file .env.prod -f docker-compose.prod.yml pull
+
+# 仅首次部署执行，交互设置管理员密码（至少 12 个字符，不回显）。
+docker compose --env-file .env.prod -f docker-compose.prod.yml run --rm --no-deps -it backend platform-admin --data-dir /data/platform --username admin
+
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --no-build --wait --wait-timeout 120
+docker compose --env-file .env.prod -f docker-compose.prod.yml ps
+curl --fail http://127.0.0.1:3000/api/health/ready
+```
+
+数据持久化到命名卷 `beeftv-prod-platform-data`，挂载到容器 `/data`，实际平台目录是 `/data/platform`。升级时必须保持 `BEEFTV_DATA_VOLUME` 不变，不运行 `down -v`。接入已有平台时应明确填写原平台卷名；不能复用旧单人工作区目录或卷。
+
+## HTTPS 网关
+
+以下片段放入已有的 HTTPS `server` 配置，证书和域名按实际环境配置；HTTP 入口应跳转 HTTPS。外层网关也需对文本和画布事件流关闭缓冲，否则容器内 Nginx 的 SSE 配置无法保证及时送达。
+
+```nginx
+client_max_body_size 1024m;
+
+location ~ ^/api/(tasks/[^/]+/text-events|canvas-projects/[^/]+/events)$ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_cache off;
+    gzip off;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+
+location / {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 60s;
+}
+```
+
+浏览器和 API 保持同源。首次上线使用正式 HTTPS 地址验证登录、首次改密、素材上传与读取、文本流式响应；健康检查只证明服务就绪，不替代业务验收。真实模型生成由部署管理员使用已授权渠道验收。
+
+## 更新、恢复与排查
+
+更新前备份整个数据卷（含 SQLite、上传素材和 `.settings-key`），停服备份时等待后端退出完成。默认停机宽限为 10 分钟；升级会有短暂中断，选择维护窗口。
+
+先将 `.env.prod` 中 `BEEFTV_VERSION` 改为已成功推送的新 `VERSION`，保持数据卷、域名、仓库和架构一致，然后执行：
+
+```bash
+docker compose --env-file .env.prod -f docker-compose.prod.yml pull
+# 同时重建前后端，使前端 Nginx 重新解析后端容器地址。
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --no-build --force-recreate --wait --wait-timeout 120
+docker compose --env-file .env.prod -f docker-compose.prod.yml ps
+docker compose --env-file .env.prod -f docker-compose.prod.yml logs --tail 100 backend web
+```
+
+不要在拉取失败后继续更新。启动失败时保留数据卷和原版本镜像，先检查日志；需要回退时确认数据库与旧版本兼容，必要时恢复升级前完整备份，再将版本改回并重建前后端。仅切换镜像标签不能撤销数据库迁移。
+
+恢复管理员密码时先停后端，使用同一数据卷执行恢复，然后重建前后端：
+
+```bash
+docker compose --env-file .env.prod -f docker-compose.prod.yml stop backend
+docker compose --env-file .env.prod -f docker-compose.prod.yml run --rm --no-deps -it backend platform-admin --data-dir /data/platform --username admin --recover
+docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --no-build --force-recreate --wait --wait-timeout 120
+```
+
+账号、模型与积分规则见[多用户平台](platform.mdx)，本地开发见[本地开发](local-development.mdx)。
