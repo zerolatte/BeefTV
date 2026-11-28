@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { AlertCircle, ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, Moon, ShieldCheck, Sun } from "lucide-react";
+import { AlertCircle, ArrowRight, Eye, EyeOff, LoaderCircle, LockKeyhole, Pause, Play, ShieldCheck, UserRound } from "lucide-react";
 import { changePlatformPassword, platformLogin } from "@/services/api/platform";
-import { useThemeStore, watchSystemTheme } from "@/stores/use-theme-store";
-import { INSTITUTE_RIDGE_PATH, INSTITUTE_RIDGE_VIEW_BOX } from "./institute-ridge";
 import { instituteBrand } from "@/components/brand/institute-brand";
-import "./platform.css";
+import { LoginScene } from "./login-scene";
+import type { LoginMotionState } from "./login-scene-animation";
+import "./login.css";
 
 const { name: INSTITUTE_NAME, latinName: INSTITUTE_NAME_LATIN, workbench: WORKBENCH_NAME, wordmark: instituteWordmark, icon: instituteIcon } = instituteBrand;
 
@@ -23,7 +23,8 @@ function PasswordField({ name, label, placeholder, newPassword = false, invalid 
     return (
         <div className="platform-login-field">
             <label htmlFor={id}>{label}</label>
-            <div className="platform-login-password">
+            <div className="platform-login-input-wrap platform-login-password">
+                <LockKeyhole className="platform-login-input-icon" size={17} aria-hidden="true" />
                 <input id={id} name={name} type={visible ? "text" : "password"} placeholder={placeholder}
                     autoComplete={newPassword ? "new-password" : "current-password"}
                     required minLength={newPassword ? 12 : undefined} maxLength={512}
@@ -45,14 +46,11 @@ export function Login({ mustChangePassword = false }: { mustChangePassword?: boo
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const [invalidField, setInvalidField] = useState("");
+    const [motionPaused, setMotionPaused] = useState(false);
+    const [motionState, setMotionState] = useState<LoginMotionState>("paused");
     const submitting = useRef(false);
     const formRef = useRef<HTMLFormElement>(null);
     const errorRef = useRef<HTMLDivElement>(null);
-    const theme = useThemeStore(state => state.theme);
-    const setTheme = useThemeStore(state => state.setTheme);
-
-    useEffect(() => watchSystemTheme(), []);
-
     useEffect(() => {
         const previousTitle = document.title;
         document.title = `${changing ? "设置新密码" : "登录"} · ${INSTITUTE_NAME} · ${WORKBENCH_NAME}`;
@@ -104,15 +102,18 @@ export function Login({ mustChangePassword = false }: { mustChangePassword?: boo
     }
 
     return (
-        <main className="platform-login" data-theme={theme}>
+        <main className="platform-login" data-theme="dark" data-motion={motionState}>
+            <div className="platform-login-ambience" aria-hidden="true" />
             <header className="platform-login-masthead">
                 <img className="platform-login-wordmark" src={instituteWordmark}
                     alt={`${INSTITUTE_NAME} / ${INSTITUTE_NAME_LATIN}`} width={432} height={168} />
                 <div className="platform-login-header-actions">
                     <span className="platform-login-internal"><ShieldCheck size={16} aria-hidden="true" />研究院内部系统</span>
-                    <button className="platform-login-theme" type="button" aria-label="深色模式" aria-pressed={theme === "dark"}
-                        title={`切换为${theme === "dark" ? "浅色" : "深色"}模式`} onClick={() => setTheme(theme === "dark" ? "light" : "dark")}>
-                        {theme === "dark" ? <Sun size={18} aria-hidden="true" /> : <Moon size={18} aria-hidden="true" />}
+                    <button type="button" className="platform-login-motion-toggle" aria-label="暂停背景动画" aria-pressed={motionPaused}
+                        disabled={motionState === "reduced" || motionState === "unavailable"}
+                        title={motionState === "reduced" ? "已遵循系统减少动态效果设置" : motionState === "unavailable" ? "当前使用静态场景" : motionPaused ? "播放背景动画" : "暂停背景动画"}
+                        onClick={() => setMotionPaused(value => !value)}>
+                        {motionPaused || motionState === "reduced" || motionState === "unavailable" ? <Play size={16} aria-hidden="true" /> : <Pause size={16} aria-hidden="true" />}
                     </button>
                 </div>
             </header>
@@ -120,14 +121,10 @@ export function Login({ mustChangePassword = false }: { mustChangePassword?: boo
                 <section className="platform-login-brand" aria-label={WORKBENCH_NAME}>
                     <div className="platform-login-brand-copy">
                         <p className="platform-login-product"><span aria-hidden="true" />{WORKBENCH_NAME}</p>
-                        <p className="platform-login-display">从一个想法，<br />到一部作品。</p>
+                        <p className="platform-login-display">从一个想法，<br /><span>到一部作品。</span></p>
                         <p className="platform-login-tagline">让灵感成形，让故事走上银幕。</p>
                     </div>
-                    <div className="platform-login-landscape" aria-hidden="true">
-                        <svg className="platform-login-ridge" viewBox={INSTITUTE_RIDGE_VIEW_BOX} focusable="false">
-                            <path d={INSTITUTE_RIDGE_PATH} />
-                        </svg>
-                    </div>
+                    <LoginScene paused={motionPaused} onStateChange={setMotionState} />
                 </section>
                 <section className="platform-login-panel" aria-labelledby="platform-login-title">
                     <form ref={formRef} className="platform-login-card" onSubmit={submit} key={String(changing)} aria-busy={busy} aria-labelledby="platform-login-title">
@@ -145,7 +142,10 @@ export function Login({ mustChangePassword = false }: { mustChangePassword?: boo
                                 ? <PasswordField name="oldPassword" label="临时密码" placeholder="输入管理员提供的临时密码" />
                                 : <div className="platform-login-field">
                                     <label htmlFor="platform-login-username">用户名</label>
-                                    <input id="platform-login-username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="输入你的用户名" required maxLength={64} />
+                                    <div className="platform-login-input-wrap">
+                                        <UserRound className="platform-login-input-icon" size={17} aria-hidden="true" />
+                                        <input id="platform-login-username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} placeholder="输入你的用户名" required maxLength={64} />
+                                    </div>
                                 </div>}
                             <PasswordField name="password" label={changing ? "新密码" : "密码"} newPassword={changing}
                                 placeholder={changing ? "设置新的登录密码" : "输入你的密码"} invalid={invalidField === "password"}
