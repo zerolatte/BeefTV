@@ -83,8 +83,8 @@ export function canvasBackendSubmitPaused(id: string, scope = getActiveUserScope
     return projectSyncProgress(id, scope)?.phase === "conflict";
 }
 
-/** 后端已接受这次提交：解除暂停，画布恢复自动保存。 */
+/** 仅解除暂停；最终保存进度由仓库结合确认快照与待提交操作重新计算。 */
 export function resumeCanvasBackendSubmit(id: string, scope = getActiveUserScope()) {
     if (!canvasBackendSubmitPaused(id, scope)) return;
-    useSyncProgressStore.getState().setProjectProgress(id, { phase: "done", message: "画布已保存" }, scope);
+    useSyncProgressStore.getState().setProjectProgress(id, { phase: "pending", message: SAVE_PROGRESS_MESSAGES.pending }, scope);
 }

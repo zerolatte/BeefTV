@@ -1,5 +1,5 @@
-import { applyExternalCanvasRevision, canvasDocumentBase, clearCanvasExternalRevisionConflict, type CanvasProject } from "@/stores/canvas/use-canvas-store";
-import { pauseCanvasBackendSubmit, resumeCanvasBackendSubmit } from "@/services/canvas-revision-conflict";
+import { applyExternalCanvasRevision, canvasDocumentBase, canvasExternalRevisionConflict, clearCanvasExternalRevisionConflict, type CanvasProject } from "@/stores/canvas/use-canvas-store";
+import { pauseCanvasBackendSubmit } from "@/services/canvas-revision-conflict";
 import { clearCanvasPendingProjection, loadCanvasOperationJournal, peekCanvasOperationJournal } from "@/services/canvas-operation-journal";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { sameCanvasDocument } from "@/lib/canvas/canvas-content";
@@ -14,6 +14,8 @@ import {
     incompleteCanvasProjection,
     invokeProjectionListener,
     openLocalCanvasProject,
+    publishCanvasSaveProgress,
+    resumeCanvasSaveProgress,
     runProjectionStoreFlush,
     saveKey,
     withCanvasProjection,
@@ -35,12 +37,17 @@ export function alignLiveAfterConfirmedRemote(input: {
         invokeProjectionListener(input.onApplied, input.remote, undefined);
         return input.remote;
     }
+    // 已确认基线可能在第一次冲突时前移；后续无关回执不能据此替用户解决先前的内容冲突。
+    if (canvasExternalRevisionConflict(input.scope, input.id) && !sameCanvasDocument(live, input.remote)) {
+        pauseForExternalCandidate(input.id, input.remote, input.scope);
+        return live;
+    }
     if (sameCanvasDocument(live, input.remote) || (input.base && sameCanvasDocument(live, input.base))) {
         const decision = applyExternalCanvasRevision(input.remote, {
             scope: input.scope,
             hasUnsyncedEdits: false,
             onApplied: (project, previous) => {
-                resumeCanvasBackendSubmit(input.id, input.scope);
+                resumeCanvasSaveProgress(input.id, input.scope);
                 invokeProjectionListener(input.onApplied, project, previous);
             },
         });
@@ -57,7 +64,7 @@ export function alignLiveAfterConfirmedRemote(input: {
     // listener when its own unsaved edits conflict, and that hold must survive.
     if (!rebased.conflict) {
         clearCanvasExternalRevisionConflict(input.scope, input.id);
-        resumeCanvasBackendSubmit(input.id, input.scope);
+        resumeCanvasSaveProgress(input.id, input.scope);
     }
     invokeProjectionListener(input.onApplied, rebased.project, live);
     if (rebased.conflict) pauseForExternalCandidate(input.id, input.remote, input.scope);
@@ -69,6 +76,7 @@ export async function persistProjectedCanvas(id: string, scope: string, identity
     try {
         await runProjectionStoreFlush();
         await clearCanvasPendingProjection(id, scope, identity);
+        publishCanvasSaveProgress(id, scope);
     } catch (error) {
         if (error instanceof CanvasProjectionError) throw error;
         if (!options.throwOnFailure) return;

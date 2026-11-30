@@ -193,6 +193,7 @@ mock.module("@/services/canvas-operation-journal", () => ({
 
 mock.module("@/services/workspace-mode", () => ({
     isLocalWorkspaceMode: () => true,
+    isPlatformWorkspaceMode: () => false,
 }));
 
 mock.module("@/lib/user-scope", () => ({

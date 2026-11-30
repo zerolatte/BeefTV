@@ -17,6 +17,10 @@ import { applyGenerationConsumerEffect } from "../../src/services/generation-con
 import { attachNodeEffectKey } from "../../src/services/generation-task-materializer";
 import { hasUnconfirmedCanvasEdits, pendingExternalCanvasRevision } from "../../src/services/local-workspace-repository";
 import { canvasBackendSubmitPaused } from "../../src/services/canvas-revision-conflict";
+import { bindBackendCanvasGenerationResult } from "../../src/services/canvas-generation-consumer";
+import { projectSyncProgress, useSyncProgressStore } from "../../src/stores/use-sync-progress-store";
+import { runningTaskOutcome, readyTaskOutcome } from "../../src/lib/task-outcome";
+import { canvasGenerationTaskNodes } from "../../src/pages/canvas/canvas-generation-failure";
 import { syncLocalCanvasProjectToBackend } from "../../src/services/local-workspace-repository";
 import { refreshLocalCanvasProjectIfChanged } from "../../src/services/local-workspace-repository";
 import type { CanvasNodeData, CanvasConnection, CanvasAssistantSession } from "../../src/types/canvas";
@@ -104,6 +108,33 @@ function Harness() {
     useLayoutEffect(() => { nodesRef.current = nodes; connectionsRef.current = connections; chatSessionsRef.current = chatSessions; activeChatIdRef.current = activeChatId; viewportRef.current = viewport; }, [nodes, connections, chatSessions, activeChatId, viewport]);
     useEffect(() => { harness.renders.push({ nodes: nodes.length, edges: connections.length, projectLoaded }); });
     (harness as any).dirty = () => hasUnconfirmedCanvasEdits("c1");
+    (harness as any).savePhases ??= [];
+    (harness as any).prepareResult = async (taskId: string, previousDiagnostics = false) => {
+        setNodes(current => current.map(node => node.id === "n0" ? { ...node, metadata: {
+            ...node.metadata, taskId, status: "loading", taskStatus: "running", taskOutcome: runningTaskOutcome(), taskStage: "正在取回结果",
+            ...(previousDiagnostics ? { taskFailureDiagnostics: { source: "local_result" as const, stage: "fetching" } } : {}),
+        } } : node));
+    };
+    (harness as any).bindResult = async (taskId: string) => {
+        const task = { id: taskId, type: "canvas_image", prompt: "测试生成", status: "succeeded" as const, outcome: readyTaskOutcome(), attempts: 1, createdAt: "2026-10-18", updatedAt: "2026-10-18", stage: "completed", progress: 100 };
+        setNodes(current => canvasGenerationTaskNodes(current, "n0", task));
+        // 结果投影期间任务订阅仍会发送终态：编辑器已显示成功，但阶段字段比绑定回执多。
+        const stop = useCanvasStore.subscribe(state => {
+            const project = state.openProject("c1");
+            if (project?.nodes[0]?.metadata?.status !== "success" || project.nodes[0].metadata.taskId !== taskId) return;
+            stop();
+            setNodes(canvasGenerationTaskNodes(project.nodes, "n0", task));
+            window.dispatchEvent(new Event("pagehide"));
+        });
+        try {
+            await bindBackendCanvasGenerationResult({ canvasId: "c1", nodeId: "n0", task,
+                nodesRef, setNodes, isCurrent: () => true, runtime: { hydrateOutputs: async () => {} },
+            });
+        } finally { stop(); }
+    };
+    useEffect(() => useSyncProgressStore.subscribe(() => {
+        (harness as any).savePhases.push(projectSyncProgress("c1")?.phase);
+    }), []);
     (harness as any).hydrateCompletedTaskStamp = () => {
         // A completed task already has its media bound. Recovery records only the
         // consumer acknowledgement, before the editor sees the same store graph.

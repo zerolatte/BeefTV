@@ -1,5 +1,5 @@
 import { canvasDocumentBase, canvasDurableSnapshot, canvasExternalRevisionConflict, flushCanvasStorePersistence, recordCanvasDocumentBase, useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
-import { canvasBackendSubmitPaused, CanvasBackendSubmitPausedError, setCanvasBackendSaveProgress } from "@/services/canvas-revision-conflict";
+import { canvasBackendSubmitPaused, CanvasBackendSubmitPausedError, resumeCanvasBackendSubmit, setCanvasBackendSaveProgress } from "@/services/canvas-revision-conflict";
 import { peekCanvasOperationJournal, recordConfirmedCanvasCommit } from "@/services/canvas-operation-journal";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { canvasUnconfirmedDiagnostic, canvasUnconfirmedReason, type CanvasUnconfirmedState } from "@/lib/canvas/canvas-unconfirmed-edits";
@@ -110,7 +110,13 @@ export function publishCanvasSaveProgress(id: string, scope: string, failed = fa
     const key = saveKey(scope, id);
     if (backendSaveTails.has(key)) setCanvasBackendSaveProgress(id, scope, "saving");
     else if (backendSaveTimers.has(key)) setCanvasBackendSaveProgress(id, scope, "pending");
-    else setCanvasBackendSaveProgress(id, scope, failed ? "error" : "done");
+    else setCanvasBackendSaveProgress(id, scope, failed ? "error" : hasUnconfirmedCanvasEdits(id) ? "pending" : "done");
+}
+
+/** 解除暂停与确认落盘分开处理，合并后仍有本地修改时保持待保存。 */
+export function resumeCanvasSaveProgress(id: string, scope: string) {
+    resumeCanvasBackendSubmit(id, scope);
+    publishCanvasSaveProgress(id, scope);
 }
 
 export function throwIfCanvasNotWritable(id: string, scope: string) {

@@ -40,6 +40,18 @@ describe("canvas local reference updates", () => {
 });
 
 describe("canvas document comparison", () => {
+    test("忽略后端重排的嵌套对象键，仍识别真实值变化和数组顺序", () => {
+        const local = [{ id: "node", metadata: { status: "success", diagnostics: { source: "local_result", stage: "fetching" } } }];
+        const remote = [{ metadata: { diagnostics: { stage: "fetching", source: "local_result" }, status: "success" }, id: "node" }];
+        expect(sameCanvasDocumentValue(local, remote)).toBe(true);
+        expect(canvasDocumentMatchesFields({ nodes: local }, { nodes: remote })).toBe(true);
+        remote[0].metadata.diagnostics.stage = "ready";
+        expect(sameCanvasDocumentValue(local, remote)).toBe(false);
+        expect(sameCanvasDocumentValue({ optional: undefined }, {})).toBe(true);
+        expect(sameCanvasDocumentValue({ optional: null }, {})).toBe(false);
+        expect(sameCanvasDocumentValue([1, 2], [2, 1])).toBe(false);
+    });
+
     test("keeps JSON equality for cloned entities, ordering, optional fields and array holes", () => {
         const fixtures = [[image("a"), image("b")], [null, undefined], [undefined], Array(2), [], [{ a: undefined }], [{ nested: { x: 1 } }]];
         for (const left of fixtures) for (const right of fixtures) expect(sameCanvasDocumentValue(left, right)).toBe(JSON.stringify(left) === JSON.stringify(right));

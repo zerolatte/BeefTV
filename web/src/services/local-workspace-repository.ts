@@ -3,7 +3,7 @@ import { useCanvasHistoryStore } from "@/stores/canvas/use-canvas-history-store"
 import { ApiError, http } from "@/services/api/request";
 import { commitCanvasDocument } from "@/services/api/operations";
 import { notifyCanvasRefresh } from "@/services/local-workspace-sync";
-import { canvasBackendSubmitPaused, CanvasBackendSubmitPausedError, clearCanvasBackendSaveProgress, handleRejectedCanvasBackendSave, isCanvasRevisionConflict, isCanvasSubmitControlError, preserveCanvasConflictDraft, resumeCanvasBackendSubmit } from "@/services/canvas-revision-conflict";
+import { canvasBackendSubmitPaused, CanvasBackendSubmitPausedError, clearCanvasBackendSaveProgress, handleRejectedCanvasBackendSave, isCanvasRevisionConflict, isCanvasSubmitControlError, preserveCanvasConflictDraft } from "@/services/canvas-revision-conflict";
 import { CanvasJournalError, clearCanvasOperationJournal, loadCanvasOperationJournal, newCanvasCommitOperationId, peekCanvasOperationJournal, recordConfirmedCanvasCommit, updateCanvasOperationJournal } from "@/services/canvas-operation-journal";
 import { isLocalWorkspaceMode } from "@/services/workspace-mode";
 import { getActiveUserScope } from "@/lib/user-scope";
@@ -41,6 +41,7 @@ import {
     openLocalCanvasProject,
     publishCanvasSaveProgress,
     recordServerConfirmedCanvas,
+    resumeCanvasSaveProgress,
     saveKey,
     serverConfirmedCanvasSnapshots,
     setCanvasProjectionStoreFlushForTest,
@@ -136,7 +137,7 @@ async function applyAcceptedCanvasSave(id: string, submitted: CanvasProject, sav
             : current),
     }));
     if (!pendingExternal && !canvasExternalRevisionConflict(scope, id)) {
-        resumeCanvasBackendSubmit(id, scope);
+        resumeCanvasSaveProgress(id, scope);
     }
     const pending = journal.pendingProjection;
     if (pending) {
@@ -536,7 +537,7 @@ async function acceptExternalCanvasRevisionUnlocked(id: string) {
         },
     });
     if (!decision || decision.kind !== "apply") return undefined;
-    resumeCanvasBackendSubmit(id, scope);
+    resumeCanvasSaveProgress(id, scope);
     await persistProjectedCanvas(id, scope, journal.pendingProjection?.identity, { throwOnFailure: false });
     return decision.project;
 }

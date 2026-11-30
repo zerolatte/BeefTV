@@ -23,6 +23,7 @@ const SERVER_OWNED_KEYS = new Set(["revision", "updatedAt", "remoteContentHash",
 const ENTITY_LIST_KEYS = new Set(["nodes", "connections", "chatSessions"]);
 const SKIP_GENERIC_KEYS = new Set(["id", ...VIEW_PREFERENCE_KEYS, ...SERVER_OWNED_KEYS, ...ENTITY_LIST_KEYS]);
 const GENERATION_MEDIA_RESULT_KEY_SET = new Set<string>(GENERATION_MEDIA_RESULT_KEYS);
+const BOUND_TASK_STATUS_KEYS = ["taskStatus", "taskOutcome", "taskCompletedAt", "taskErrorCode", ...TRANSIENT_TASK_TELEMETRY_KEYS] as const;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
     return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -127,8 +128,30 @@ function hasTrueGenerationContentConflict(base: CanvasNodeData | undefined, loca
     return localContent !== remoteContent && localContent !== baseContent;
 }
 
+/** 同一任务、同一份已绑定资源的终态通知不是另一份用户编辑。引用有分歧时仍交给正常冲突检查。 */
+function sameBoundGenerationResult(local: CanvasNodeData, remote: CanvasNodeData) {
+    if (!remoteHasBoundGenerationResult(local) || !remoteHasBoundGenerationResult(remote)) return false;
+    let matched = false;
+    for (const key of GENERATION_MEDIA_RESULT_KEYS) {
+        const left = local.metadata?.[key];
+        const right = remote.metadata?.[key];
+        if (!isNonEmptyMediaRef(left) || !isNonEmptyMediaRef(right)) continue;
+        if (left !== right) return false;
+        matched = true;
+    }
+    return matched;
+}
+
+/** 任务轮询可能先把保留的上一版媒体标为成功；媒体未被手工改过时，仍等待这次任务的绑定结果。 */
+function retainsInFlightGenerationMedia(base: CanvasNodeData | undefined, local: CanvasNodeData) {
+    return Boolean(base && nodeTaskId(base) === nodeTaskId(local)
+        && isInFlightGenerationOverlay(base)
+        && local.metadata?.status === "success" && local.metadata.taskStatus === "succeeded"
+        && GENERATION_MEDIA_RESULT_KEYS.every(key => equalSerializedValue(base.metadata?.[key], local.metadata?.[key])));
+}
+
 /**
- * 只结算同一任务仍在 loading/error 展示层上的生成字段。
+ * 结算同一任务的生成展示字段；已显示同一份成功资源时，只对齐任务状态，不改用户媒体与历史。
  * 远端必须 status=success 且带有效 media；taskStatus=succeeded 或空 content 不能当已绑定完成。
  * loading/error 上的空 content 是 overlay，不是人类清空，可被远端已绑定 success 结算。
  * 人类写过的非空 content 保留；非 overlay 上的空串按真实编辑保留。
@@ -146,11 +169,12 @@ export function settleInFlightGenerationOverlay(input: {
         const remoteNode = remoteById.get(localNode.id);
         const taskId = nodeTaskId(localNode);
         if (!remoteNode || !taskId || nodeTaskId(remoteNode) !== taskId) return localNode;
-        if (!isInFlightGenerationOverlay(localNode) || !remoteHasBoundGenerationResult(remoteNode)) return localNode;
+        const inFlight = isInFlightGenerationOverlay(localNode) || retainsInFlightGenerationMedia(baseById.get(localNode.id), localNode);
+        if (!remoteHasBoundGenerationResult(remoteNode) || (!inFlight && !sameBoundGenerationResult(localNode, remoteNode))) return localNode;
         if (hasTrueGenerationContentConflict(baseById.get(localNode.id), localNode, remoteNode)) return localNode;
         const metadata: CanvasNodeData["metadata"] = { ...(localNode.metadata || {}) };
         const remoteMeta = remoteNode.metadata || {};
-        for (const key of GENERATION_BIND_METADATA_KEYS) {
+        for (const key of inFlight ? GENERATION_BIND_METADATA_KEYS : BOUND_TASK_STATUS_KEYS) {
             if (GENERATION_MEDIA_RESULT_KEY_SET.has(key)) {
                 const value = remoteMeta[key];
                 if (isNonEmptyMediaRef(value)) {
@@ -170,6 +194,7 @@ export function settleInFlightGenerationOverlay(input: {
         if (!isPlainObject(metadata.taskOutcome) || hasInFlightTaskOutcome(metadata.taskOutcome)) {
             metadata.taskOutcome = readyTaskOutcome();
         }
+        if (equalSerializedValue(metadata, localNode.metadata)) return localNode;
         changed = true;
         return { ...localNode, metadata };
     });

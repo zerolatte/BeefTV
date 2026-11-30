@@ -134,6 +134,7 @@ mock.module("@/services/api/resources", () => ({
 }));
 
 const {
+    adoptServerConfirmedGenerationPatch,
     acceptExternalCanvasRevision,
     CanvasBackendSubmitPausedError,
     hasUnconfirmedCanvasEdits,
@@ -541,6 +542,76 @@ describe("重载后恢复", () => {
 });
 
 describe("本地保存状态", () => {
+    test("生成绑定先推进版本时，409 后忽略诊断键顺序并自动合并重试", async () => {
+        const original = { ...shot("n1", "图片"), type: "image", metadata: {
+            taskId: "task-result", status: "loading", taskStatus: "succeeded",
+            taskFailureDiagnostics: { source: "local_result", stage: "fetching" },
+        } };
+        await seedConfirmed(canvas(145, { nodes: [original] }));
+        useCanvasStore.getState().updateProject("c1", { title: "本地标题" });
+        const phases: string[] = [];
+        const stop = useSyncProgressStore.subscribe(() => {
+            const phase = projectSyncProgress("c1", scope)?.phase;
+            if (phase) phases.push(phase);
+        });
+        server.beforeCommit.push(() => externalWrite(doc => ({ ...doc, nodes: [{ ...original, metadata: {
+            ...original.metadata, status: "success", content: "/api/resources/result/file", storageKey: "resource:result",
+            taskFailureDiagnostics: { stage: "fetching", source: "local_result" },
+        } }] })));
+        try {
+            await syncLocalCanvasProjectToBackend("c1");
+            expect(attempts()).toEqual([[145, false], [146, true]]);
+            expect(phases).not.toContain("conflict");
+            expect(projectSyncProgress("c1", scope)?.phase).toBe("done");
+            expect(hasUnconfirmedCanvasEdits("c1")).toBe(false);
+            expect(live().nodes[0].metadata?.content).toBe("/api/resources/result/file");
+            expect(live().nodes[0].metadata?.taskFailureDiagnostics).toBeUndefined();
+            expect(server.document?.title).toBe("本地标题");
+            expect(drafts).toHaveLength(0);
+        } finally { stop(); }
+    });
+
+    test("生成结果合并后仍有本地修改时保持待保存，提交确认后才显示完成", async () => {
+        await seedConfirmed(canvas(1));
+        useCanvasStore.getState().updateProject("c1", { title: "本地标题" });
+        externalWrite(addNode("n2", "生成结果"));
+
+        await adoptServerConfirmedGenerationPatch(structuredClone(server.document) as never);
+
+        expect(live().title).toBe("本地标题");
+        expect(ids(live().nodes)).toEqual(["n1", "n2"]);
+        expect(hasUnconfirmedCanvasEdits("c1")).toBe(true);
+        expect(projectSyncProgress("c1", scope)?.phase).toBe("pending");
+        expect(server.attempts).toHaveLength(0);
+
+        await syncLocalCanvasProjectToBackend("c1");
+        expect(server.document!.title).toBe("本地标题");
+        expect(projectSyncProgress("c1", scope)?.phase).toBe("done");
+        expect(hasUnconfirmedCanvasEdits("c1")).toBe(false);
+    });
+
+    test("后续无关生成回执不能解除已有内容冲突，使用最新版本前保留本地编辑", async () => {
+        await seedConfirmed(canvas(1));
+        useCanvasStore.getState().updateProject("c1", { title: "本地标题" });
+        externalWrite(doc => ({ ...doc, title: "远端标题" }));
+        await adoptServerConfirmedGenerationPatch(structuredClone(server.document) as never);
+        expect(projectSyncProgress("c1", scope)?.phase).toBe("conflict");
+
+        externalWrite(addNode("n2", "后续生成结果"));
+        await adoptServerConfirmedGenerationPatch(structuredClone(server.document) as never);
+        expect(live().title).toBe("本地标题");
+        expect(projectSyncProgress("c1", scope)?.phase).toBe("conflict");
+        expect(canvasExternalRevisionConflict(scope, "c1")?.remoteRevision).toBe(3);
+        await expect(syncLocalCanvasProjectToBackend("c1")).rejects.toBeInstanceOf(CanvasBackendSubmitPausedError);
+        expect(server.attempts).toHaveLength(0);
+
+        await acceptExternalCanvasRevision("c1");
+        expect(live().title).toBe("远端标题");
+        expect(ids(live().nodes)).toEqual(["n1", "n2"]);
+        expect(drafts.map(draft => draft.title)).toContain("本地标题");
+        expect(projectSyncProgress("c1", scope)?.phase).toBe("done");
+    });
+
     test("等待、保存中、已保存、失败都如实写进进度", async () => {
         await seedConfirmed(canvas(1));
         useCanvasStore.getState().updateProject("c1", { title: "第一次" });

@@ -2,7 +2,7 @@ import { clearCanvasExternalRevisionConflict, flushCanvasStorePersistence, useCa
 import { http } from "@/services/api/request";
 import { beginCanvasHydration, finishCanvasHydration } from "./canvas-hydration-health";
 import { restoreCanvasHistory } from "@/services/api/workspace-data";
-import { CanvasBackendSubmitPausedError, isCanvasRevisionConflict, resumeCanvasBackendSubmit } from "@/services/canvas-revision-conflict";
+import { CanvasBackendSubmitPausedError, isCanvasRevisionConflict } from "@/services/canvas-revision-conflict";
 import { CanvasJournalError, loadCanvasOperationJournal, updateCanvasOperationJournal } from "@/services/canvas-operation-journal";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { normalizeCanvasProjectGraph } from "@/lib/canvas/canvas-content";
@@ -13,6 +13,7 @@ import {
     canvasDeleting,
     openLocalCanvasProject,
     recordServerConfirmedCanvas,
+    resumeCanvasSaveProgress,
     runProjectionStoreFlush,
     saveKey,
     withCanvasProjection,
@@ -187,9 +188,9 @@ async function restoreLocalCanvasProjectFromHistoryUnlocked(
     }));
     recordServerConfirmedCanvas(backendProject, scope);
     clearCanvasExternalRevisionConflict(scope, id);
-    resumeCanvasBackendSubmit(id, scope);
     applyLiveCanvasProject(id, backendProject, true);
     await runProjectionStoreFlush();
+    resumeCanvasSaveProgress(id, scope);
     const live = openLocalCanvasProject(id);
     if (!live || (live.revision ?? 0) !== restoredRevision) throw restoreDidNotApply();
     return live;

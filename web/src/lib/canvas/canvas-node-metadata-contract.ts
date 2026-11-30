@@ -1,4 +1,5 @@
 import { GENERATION_RESULT_FETCH_STAGE } from "@/lib/generation-delivery-progress";
+import { sameCanvasDocumentValue } from "@/lib/canvas/canvas-document-equality";
 import type { CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
 
 export const INTERRUPTED_FILE_UPLOAD_MESSAGE = "上传已中断，请重新选择文件上传";
@@ -196,7 +197,7 @@ export const GENERATION_BIND_METADATA_KEYS = [
 export function equalSerializedValue(left: unknown, right: unknown): boolean {
     if (Object.is(left, right)) return true;
     try {
-        return JSON.stringify(left) === JSON.stringify(right);
+        return sameCanvasDocumentValue(left, right);
     } catch {
         return false;
     }

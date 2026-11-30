@@ -2,6 +2,8 @@ import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { chromium, type Browser } from "playwright";
 import { canvasAppearanceForTheme } from "../src/lib/canvas/canvas-appearance";
+import { readyTaskOutcome } from "../src/lib/task-outcome";
+import { canonicalize } from "json-canonicalize";
 
 let browser: Browser;
 let server: ReturnType<typeof Bun.serve>;
@@ -37,9 +39,22 @@ beforeAll(async () => {
         }
         if (path === "/api/tasks/synthetic-image-task") return json({ id: "synthetic-image-task", type: "canvas_image", status: "failed", error: "Synthetic terminal task; no model called", attempts: 1, createdAt: "2026-10-18", updatedAt: "2026-10-18" });
         if (path === "/api/canvas-projects/c1") { await gate; return json({ project: backend }); }
+        if (path === "/api/ops/canvas.task.bind") {
+            const body = await request.json();
+            const { nodeId, taskId } = body.params;
+            backend = { ...backend, revision: backend.revision + 1, nodes: backend.nodes.map(node => node.id === nodeId ? { ...node, metadata: {
+                ...node.metadata, taskId, status: "success", taskStatus: "succeeded", taskProgress: 100,
+                taskOutcome: readyTaskOutcome(), content: `/api/resources/${taskId}/file`, storageKey: `resource:${taskId}`,
+                assetId: `asset-${taskId}`, nodeRole: "result", resultOrigin: "generated", generationEffectKeys: [body.opId],
+            } } : node) };
+            delete (backend.nodes.find(node => node.id === nodeId)!.metadata as Record<string, unknown>).taskStage;
+            // Go 的 map 编码按键排序；模拟真实服务端，避免夹具沿用浏览器的对象插入顺序。
+            backend = JSON.parse(canonicalize(backend));
+            return json({ revision: backend.revision, result: { canvas: backend, revision: backend.revision, bindingStatus: "bound" } });
+        }
         if (path === "/api/ops/canvas.document.commit") {
             const body = await request.json();
-            if (body.params.expectedRevision !== backend.revision) return Response.json({ code: 409, data: null, msg: "Revision conflict", reason: "canvas_revision_conflict" }, { status: 409 });
+            if (body.params.expectedRevision !== backend.revision) return Response.json({ code: 409, data: null, msg: "Revision conflict", reason: "stale_revision" }, { status: 409 });
             commits.push(body);
             backend = { ...body.params.document, revision: backend.revision + 1 };
             return json({ revision: backend.revision, result: { canvasId: "c1", revision: backend.revision, title: backend.title, updatedAt: backend.updatedAt } });
@@ -63,6 +78,24 @@ beforeEach(() => {
     taskPosts = [];
     manifests = [];
 });
+
+test.each([false, true])("连续生成成功回填不出现版本冲突并完成自动保存（旧诊断：%s）", async previousDiagnostics => {
+    release();
+    const page = await browser.newPage();
+    try {
+        await page.goto(server.url.toString());
+        await page.waitForFunction(() => document.querySelector('[data-testid="graph"]')?.textContent === "true:10:6");
+        for (const taskId of ["result-first", "result-second"]) {
+            await page.evaluate(({ taskId, previousDiagnostics }) => (window as any).__lifecycle.prepareResult(taskId, previousDiagnostics), { taskId, previousDiagnostics });
+            await page.evaluate(() => (window as any).__lifecycle.pulse());
+            await page.evaluate(taskId => (window as any).__lifecycle.bindResult(taskId), taskId);
+            await page.evaluate(() => (window as any).__lifecycle.pulse());
+            expect(await page.evaluate(() => (window as any).__lifecycle.savePhases)).not.toContain("conflict");
+            expect(await page.evaluate(() => (window as any).__lifecycle.dirty())).toBe(false);
+            expect((backend.nodes[0].metadata as any).content).toBe(`/api/resources/${taskId}/file`);
+        }
+    } finally { await page.close(); }
+}, 30000);
 
 test("opening an old taskless failure saves its classification and local outcome without a manual edit", async () => {
     backend.nodes[0].metadata = { status: "error", errorDetails: "too many requests" } as never;
