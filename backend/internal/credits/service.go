@@ -216,17 +216,17 @@ func (s *Service) SetPrice(actor string, price model.ModelCreditPrice) error {
 	return err
 }
 
-func (s *Service) Ledger(userID string, page, limit int) ([]model.CreditLedger, int64, error) {
+func (s *Service) Ledger(userID string, page, limit int) ([]repository.CreditActivity, int64, error) {
 	if err := s.active(userID); err != nil {
 		return nil, 0, err
 	}
 	if page < 1 || limit < 1 || limit > 100 {
 		return nil, 0, kernel.BadAuthRequest("分页参数无效")
 	}
-	return s.repo.CreditLedgerPage(userID, (page-1)*limit, limit)
+	return s.repo.CreditActivityPage(userID, (page-1)*limit, limit)
 }
 
-func (s *Service) Usage(actor, userID, state string, page, limit int) ([]model.CreditReservation, int64, error) {
+func (s *Service) Usage(actor, userID, state string, page, limit int) ([]repository.CreditUsage, int64, error) {
 	if _, err := s.identity.RequireAdmin(actor); err != nil {
 		return nil, 0, err
 	}

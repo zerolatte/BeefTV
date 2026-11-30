@@ -150,23 +150,14 @@ func (r *Repository) AdjustCredits(actor, userID, operationID, reason string, am
 	})
 }
 
-func (r *Repository) PendingCreditReservations(limit int) ([]model.CreditReservation, error) {
+func (r *Repository) PendingCreditReservations(after string, limit int) ([]model.CreditReservation, error) {
 	rows := []model.CreditReservation{}
-	err := r.db.Where("state IN ? AND task_id IN (SELECT id FROM tasks WHERE status NOT IN ?)", []string{"reserved", "review"}, []model.TaskStatus{model.TaskStatusRunning, model.TaskStatusQueued}).Order("updated_at, id").Limit(limit).Find(&rows).Error
+	err := r.db.Where("id > ? AND state IN ? AND task_id IN (SELECT id FROM tasks WHERE status NOT IN ?)", after, []string{"reserved", "review"}, []model.TaskStatus{model.TaskStatusRunning, model.TaskStatusQueued}).Order("id").Limit(limit).Find(&rows).Error
 	return rows, err
 }
 
-func (r *Repository) CreditReservation(id string) (*model.CreditReservation, error) {
-	var row model.CreditReservation
-	err := r.db.First(&row, "id = ?", id).Error
-	return &row, err
-}
-
-func (r *Repository) MarkCreditReview(id string) error {
-	return r.db.Model(&model.CreditReservation{}).Where("id = ? AND state IN ?", id, []string{"reserved", "review"}).Updates(map[string]any{"state": "review", "updated_at": time.Now().UTC()}).Error
-}
-
-func (r *Repository) SettleCredits(id string, units int64, actor, reason string) error {
+// expectedUpdatedAt 防止产出判定后任务发生变化，冲突留待下一轮重新判定。
+func (r *Repository) SettleCredits(id string, units int64, actor, reason string, expectedUpdatedAt ...time.Time) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		var row model.CreditReservation
 		if err := tx.First(&row, "id = ?", id).Error; err != nil {
@@ -184,6 +175,9 @@ func (r *Repository) SettleCredits(id string, units int64, actor, reason string)
 		}
 		if current.Status == model.TaskStatusRunning || current.Status == model.TaskStatusQueued || (current.LeaseOwner != "" && current.LeaseExpiresAt != nil && current.LeaseExpiresAt.After(time.Now())) {
 			return creditError(409, "task_active", "任务执行或结果取回尚未结束")
+		}
+		if len(expectedUpdatedAt) > 0 && !current.UpdatedAt.Equal(expectedUpdatedAt[0]) {
+			return ErrTaskStateConflict
 		}
 		if units < 0 || units > row.Units {
 			return kernel.BadAuthRequest("结算数量超出预占数量")
@@ -226,19 +220,31 @@ func (r *Repository) CreditLedgerPage(userID string, offset, limit int) ([]model
 	return rows, total, err
 }
 
-func (r *Repository) CreditUsagePage(userID, state string, offset, limit int) ([]model.CreditReservation, int64, error) {
+type CreditUsage struct {
+	model.CreditReservation
+	SettlementReason string     `json:"settlementReason,omitempty"`
+	SettledAt        *time.Time `json:"settledAt,omitempty"`
+}
+
+func (r *Repository) CreditUsagePage(userID, state string, offset, limit int) ([]CreditUsage, int64, error) {
 	q := r.db.Model(&model.CreditReservation{})
 	if userID != "" {
-		q = q.Where("user_id = ?", userID)
+		q = q.Where("credit_reservations.user_id = ?", userID)
 	}
 	if state != "" {
-		q = q.Where("state = ?", state)
+		if state == "reserved" {
+			q = q.Where("state IN ?", []string{"reserved", "review"})
+		} else {
+			q = q.Where("state = ?", state)
+		}
 	}
 	var total int64
 	if err := q.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	rows := []model.CreditReservation{}
-	err := q.Order("created_at DESC, id").Offset(offset).Limit(limit).Find(&rows).Error
+	rows := []CreditUsage{}
+	err := q.Select("credit_reservations.*, settlement.reason AS settlement_reason, settlement.created_at AS settled_at").
+		Joins("LEFT JOIN credit_ledgers AS settlement ON settlement.operation_id = 'charge:' || credit_reservations.id AND credit_reservations.state = 'settled'").
+		Order("credit_reservations.created_at DESC, credit_reservations.id").Offset(offset).Limit(limit).Scan(&rows).Error
 	return rows, total, err
 }

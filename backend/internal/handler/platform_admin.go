@@ -122,16 +122,6 @@ func RegisterPlatformAdmin(api *gin.RouterGroup, auth *identity.Service, billing
 		rows, total, err := billing.Usage(platformAccount(c).ID, c.Query("userId"), c.Query("state"), p, n)
 		platformResult(c, gin.H{"items": rows, "total": total}, err)
 	})
-	r.POST("/usage/:id/resolve", func(c *gin.Context) {
-		var req struct {
-			Units  int64  `json:"units"`
-			Reason string `json:"reason"`
-		}
-		if !platformBind(c, &req) {
-			return
-		}
-		platformResult(c, gin.H{"saved": true}, billing.Resolve(platformAccount(c).ID, c.Param("id"), req.Reason, req.Units))
-	})
 	r.GET("/channels", func(c *gin.Context) {
 		p, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 		n, _ := strconv.Atoi(c.DefaultQuery("pageSize", "10"))

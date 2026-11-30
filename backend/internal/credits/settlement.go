@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"gorm.io/gorm"
 	"log"
 	"strings"
 	"time"
 
-	"infinite-canvas/backend/internal/kernel"
+	"gorm.io/gorm"
+
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/task"
 )
@@ -30,41 +30,83 @@ func (s *Service) Run(ctx context.Context) {
 }
 
 func (s *Service) Reconcile() error {
-	rows, err := s.repo.PendingCreditReservations(100)
+	var firstError error
+	for after := ""; ; {
+		rows, err := s.repo.PendingCreditReservations(after, 100)
+		if err != nil {
+			return errors.Join(firstError, err)
+		}
+		for _, row := range rows {
+			after = row.ID
+			if err := s.reconcileReservation(row); err != nil && firstError == nil {
+				firstError = err
+			}
+		}
+		if len(rows) < 100 {
+			return firstError
+		}
+	}
+}
+
+func (s *Service) reconcileReservation(row model.CreditReservation) error {
+	t, err := s.repo.TaskForUser(row.UserID, row.TaskID)
 	if err != nil {
 		return err
 	}
-	for _, row := range rows {
-		t, err := s.repo.TaskForUser(row.UserID, row.TaskID)
-		if err != nil {
-			return err
-		}
-		if t.Status == model.TaskStatusQueued || t.Status == model.TaskStatusRunning {
-			continue
-		}
-		if t.LeaseOwner != "" && t.LeaseExpiresAt != nil && t.LeaseExpiresAt.After(time.Now()) {
-			continue
-		}
-		units, err := s.validOutputs(t)
-		if err != nil {
-			return err
-		}
-		if units > row.Units {
-			units = row.Units
-		}
-		confirmedEmpty := confirmedNoOutput(t)
-		if (t.Status == model.TaskStatusSucceeded && units > 0) || confirmedEmpty || units == row.Units {
-			if err := s.repo.SettleCredits(row.ID, units, "", "按已持久化有效产出结算"); err != nil {
-				return err
-			}
-		} else if err := s.repo.MarkCreditReview(row.ID); err != nil {
-			return err
-		}
+	if t.Status == model.TaskStatusQueued || t.Status == model.TaskStatusRunning {
+		return nil
 	}
-	return nil
+	if t.LeaseOwner != "" && t.LeaseExpiresAt != nil && t.LeaseExpiresAt.After(time.Now()) {
+		return nil
+	}
+	units, pending, err := s.validOutputs(t)
+	if err != nil {
+		return err
+	}
+	if units > row.Units {
+		units = row.Units
+	}
+	// 成功媒体任务的上游结果先落在任务 JSON，资源交付由独立后台流程完成。
+	// 所有可交付产出处理完前保持冻结，避免分批落库时提前退款。
+	if units < row.Units && pending {
+		return nil
+	}
+	confirmed := confirmedNoOutput(t)
+	reason := "按已持久化有效产出结算"
+	switch {
+	case confirmed && units == 0:
+		reason = "确认无产出，系统自动退回"
+	case units == row.Units || (units > 0 && (t.Status == model.TaskStatusSucceeded || confirmed)):
+		// 已确认的有效产出按预占单价扣除。
+	default:
+		units = 0
+		reason = "结果无法确认，系统自动退回"
+	}
+	return s.repo.SettleCredits(row.ID, units, "", reason, t.UpdatedAt)
 }
 
-// 仅使用持久化执行证据退款，网络超时和遗漏的请求证据必须保留冻结。
+func mediaDeliveryPending(t *model.Task, expected, stored []task.CanonicalOutput, ready map[string]bool) bool {
+	if t.Status != model.TaskStatusSucceeded || t.Type == "canvas_text" || t.Stage == "delivery_paused" || t.Stage == "delivery_timed_out" {
+		return false
+	}
+	byIndex := make(map[int]task.CanonicalOutput, len(stored))
+	for _, output := range stored {
+		byIndex[output.OutputIndex] = output
+	}
+	for _, output := range expected {
+		receipt, exists := byIndex[output.OutputIndex]
+		if ready[output.ResourceID] || (exists && (ready[receipt.ResourceID] || task.OutputSettled(receipt))) {
+			continue
+		}
+		// 缺失资源引用本身不能启动下载；只等待交付器仍能落库的结果地址。
+		if task.PersistableArtifactURL(output.ProviderArtifactRef) {
+			return true
+		}
+	}
+	return false
+}
+
+// 区分确认无产出与证据不足退款，结论仅使用服务端持久化执行证据。
 func confirmedNoOutput(t *model.Task) bool {
 	if t.Status == model.TaskStatusCancelled && t.StartedAt == nil {
 		return true
@@ -84,58 +126,47 @@ func confirmedNoOutput(t *model.Task) bool {
 	return true
 }
 
-func (s *Service) validOutputs(t *model.Task) (int64, error) {
+func (s *Service) validOutputs(t *model.Task) (int64, bool, error) {
 	if t.Type == "canvas_text" {
 		if strings.TrimSpace(t.TextDraft) != "" {
-			return 1, nil
+			return 1, false, nil
 		}
 		var result struct {
 			Text string `json:"text"`
 		}
 		if json.Unmarshal([]byte(t.ResultJSON), &result) == nil && strings.TrimSpace(result.Text) != "" {
-			return 1, nil
+			return 1, false, nil
 		}
-		return 0, nil
+		return 0, false, nil
+	}
+	expected := task.CanonicalOutputs(t.ResultJSON, t.Type)
+	// 交付器会把已下载资源写入 generation_output 回执；回执是结果资源
+	// 已持久化的第二种权威形态，兼容对账先于任务 JSON 回写 resourceId 的时序。
+	results, err := s.repo.GenerationOutputResults(t.ID)
+	if err != nil {
+		return 0, false, err
+	}
+	stored, err := task.DecodeOutputResults(results)
+	if err != nil {
+		return 0, false, err
 	}
 	seen := map[string]bool{}
-	for _, output := range task.CanonicalOutputs(t.ResultJSON, t.Type) {
+	ready := map[string]bool{}
+	for _, output := range append(expected, stored...) {
 		if output.ResourceID == "" || seen[output.ResourceID] {
 			continue
 		}
+		seen[output.ResourceID] = true
 		resource, err := s.repo.ResourceForUser(t.UserID, output.ResourceID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				continue
 			}
-			return 0, err
+			return 0, false, err
 		}
 		if resource.Status == model.ResourceStatusReady {
-			seen[resource.ID] = true
+			ready[resource.ID] = true
 		}
 	}
-	return int64(len(seen)), nil
-}
-
-func (s *Service) Resolve(actor, id, reason string, units int64) error {
-	if _, err := s.identity.RequireAdmin(actor); err != nil {
-		return err
-	}
-	if strings.TrimSpace(reason) == "" || len(reason) > 500 {
-		return kernel.BadAuthRequest("请填写核对依据")
-	}
-	row, err := s.repo.CreditReservation(id)
-	if err != nil {
-		return err
-	}
-	if row.State != "review" {
-		return kernel.BadAuthRequest("只能核对待确认的冻结记录")
-	}
-	t, err := s.repo.TaskForUser(row.UserID, row.TaskID)
-	if err != nil {
-		return err
-	}
-	if t.Status == model.TaskStatusRunning || t.Status == model.TaskStatusQueued {
-		return kernel.BadAuthRequest("任务尚未终止")
-	}
-	return s.repo.SettleCredits(id, units, actor, reason)
+	return int64(len(ready)), mediaDeliveryPending(t, expected, stored, ready), nil
 }

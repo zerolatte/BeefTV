@@ -300,9 +300,9 @@ try {
         assert.notEqual(switchColor, "rgb(0, 119, 181)", "开关不能误用主操作色");
         await capture(page, `channel-dialog-${theme}`);
         await page.keyboard.press("Escape");
-        await page.getByRole("tab", { name: "用量与核对", exact: true }).click();
+        await page.getByRole("tab", { name: "用量与结算", exact: true }).click();
         await page.getByLabel("用量状态", { exact: true }).click();
-        await page.locator(".ant-select-dropdown:visible").getByText("待核对", { exact: true }).click();
+        await page.locator(".ant-select-dropdown:visible").getByText("待自动结算", { exact: true }).click();
         await page.getByText("暂无用量记录", { exact: true }).waitFor();
         await capture(page, `usage-${theme}`);
         report.interactions.push(`${theme}：侧栏折叠、账号搜索与分页、账号弹窗焦点和主按钮、开关语义、用量筛选`);

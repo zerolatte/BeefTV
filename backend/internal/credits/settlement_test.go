@@ -5,23 +5,23 @@ import (
 	"testing"
 )
 
-func TestRefundRequiresCompleteUndispatchedEvidence(t *testing.T) {
+func TestConfirmedNoOutputRequiresCompleteUndispatchedEvidence(t *testing.T) {
 	row := &model.Task{Status: model.TaskStatusFailed, FailureDiagnostics: &model.TaskFailureDiagnostics{ExecutionResult: "failed", Requests: []model.TaskRequestEvidence{{Dispatched: false, Outcome: "not_dispatched"}}}}
 	if !confirmedNoOutput(row) {
-		t.Fatal("明确未发出请求应允许退款")
+		t.Fatal("明确未发出请求应判定为确认无产出")
 	}
 	row.FailureDiagnostics.OmittedRequests = 1
 	if confirmedNoOutput(row) {
-		t.Fatal("不完整请求证据不应退款")
+		t.Fatal("不完整请求证据应标记为结果无法确认")
 	}
 	row.FailureDiagnostics.OmittedRequests = 0
 	row.FailureDiagnostics.Requests[0].Dispatched = true
 	if confirmedNoOutput(row) {
-		t.Fatal("已发出的不确定请求不应退款")
+		t.Fatal("已发出的不确定请求不能标记为确认无产出")
 	}
 	row.FailureDiagnostics = nil
 	if confirmedNoOutput(row) {
-		t.Fatal("没有执行证据不应退款")
+		t.Fatal("没有执行证据不能标记为确认无产出")
 	}
 }
 

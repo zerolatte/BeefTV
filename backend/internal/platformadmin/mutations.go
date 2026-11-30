@@ -24,7 +24,7 @@ func (s *Service) DeleteChannel(actor, id string) error {
 	entry.Reason = "管理员删除渠道及关联模型配置"
 	err := s.repo.DeletePlatformChannel(id, entry)
 	if errors.Is(err, repository.ErrPlatformChannelInUse) {
-		return &kernel.AppError{Status: 409, Code: 409, Reason: "channel_in_use", Message: "渠道仍有未完成任务或待核对积分，请等待任务结束，并在用量管理完成积分核对后重试"}
+		return &kernel.AppError{Status: 409, Code: 409, Reason: "channel_in_use", Message: "渠道仍有未完成任务或待结算积分，请等待任务结束并自动结算后重试"}
 	}
 	return catalogError(err)
 }

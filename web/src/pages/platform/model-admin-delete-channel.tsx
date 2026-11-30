@@ -47,7 +47,7 @@ export function DeletePlatformChannelDialog({ channel, onClose, onDeleted }: { c
             <div className="platform-form platform-channel-delete-content">
                 <p>确定删除渠道「{channel.name}」吗？</p>
                 <p>该渠道及其 {channel.totalModels} 个模型、规格和价格配置将从可用目录移除，用户无法再通过此渠道生成。此操作无法在页面中撤销。</p>
-                <p>历史任务、已生成素材和积分流水会保留。有未完成任务或待核对积分时，需先处理完毕才能删除。</p>
+                <p>历史任务、已生成素材和积分流水会保留。有未完成任务或待结算积分时，需等待系统处理完毕才能删除。</p>
                 {error && <Alert type="error" showIcon title={error} />}
             </div>
         </AppModal>
