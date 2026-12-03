@@ -69,7 +69,7 @@ export function CanvasScriptEditor({
     node,
     nodes,
     selectedCanvasNodeIds,
-    readOnly = false,
+    readOnly: inputReadOnly = false,
     open,
     onClose,
     onUpdateRows,
@@ -90,6 +90,8 @@ export function CanvasScriptEditor({
     onGenerateVideos: (rowIds: string[]) => void;
     onVideoInputModeChange: (mode: StoryboardVideoInputMode) => void;
 }) {
+    const productionProjection = Boolean(node?.metadata?.chapterId && node.metadata.storyboard?.rows.some(row => row.id.startsWith("project-shot:")));
+    const readOnly = inputReadOnly || productionProjection;
     const { message } = App.useApp();
     const [query, setQuery] = useState("");
     const [selectedIds, setSelectedIds] = useState<string[]>([]);

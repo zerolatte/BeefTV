@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 30
+const CurrentSchemaVersion int64 = 31
 
 type localSchemaMigration struct {
 	Version   int64 `gorm:"primaryKey;autoIncrement:false"`
@@ -56,6 +56,7 @@ func LocalModels() []any {
 		&model.VoiceProfile{}, &model.CharacterVoiceBinding{},
 		&model.Project{}, &model.ProjectFolder{}, &model.StyleProfile{}, &model.ProjectUnit{}, &model.CanvasUnitLink{},
 		&model.Shot{}, &model.ShotRevision{}, &model.ShotArtifact{}, &model.ShotAssetReference{},
+		&model.ShotApproval{}, &model.UnitTimeline{}, &model.ProductionResourceReference{}, &model.ProjectDelivery{}, &model.ProductionBatch{}, &model.ProductionBatchItem{},
 		&model.WorkflowTemplateVersion{}, &model.WorkflowInstance{}, &model.WorkflowStepInstance{}, &model.WorkflowStepTask{}, &model.ProductionTaskLink{},
 		&model.CanvasProject{}, &model.CanvasSnapshot{}, &model.CanvasSnapshotResource{}, &model.AgentOpRecord{},
 		&model.AssistantTurn{}, &model.MCPCall{},
@@ -151,6 +152,21 @@ func canonicalLocalMigrations() []localMigration {
 				return err
 			}
 			return ensureSQLiteColumn(tx, "image_submissions", "settled_quota", "INTEGER")
+		}},
+		{version: 31, name: "production-approvals-and-timelines", apply: func(tx *gorm.DB) error {
+			if err := tx.AutoMigrate(&model.ShotApproval{}, &model.UnitTimeline{}, &model.ProductionResourceReference{}, &model.ProjectDelivery{}, &model.ProductionBatch{}, &model.ProductionBatchItem{}); err != nil {
+				return err
+			}
+			// 历史画布工作区可能尚未创建分镜表；已有表只追加列，保留历史字段。
+			if !tx.Migrator().HasTable(&model.ShotRevision{}) {
+				if err := tx.Migrator().CreateTable(&model.ShotRevision{}); err != nil {
+					return err
+				}
+			}
+			if err := ensureSQLiteColumn(tx, "shot_revisions", "asset_references_json", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+				return err
+			}
+			return ensureSQLiteColumn(tx, "shot_revisions", "style_profile_json", "TEXT NOT NULL DEFAULT '{}'")
 		}},
 	}
 }

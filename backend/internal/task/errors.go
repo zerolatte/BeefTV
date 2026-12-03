@@ -25,6 +25,7 @@ const (
 	LogicalModelUnavailableMessage                     = "所选模型已停用、归档或配置已更新，请重新选择"
 	TaskScopeArchivedMessage                           = "项目已归档，无法创建生成任务"
 	TaskScopeUnavailableMessage                        = "当前画布或项目不可用，无法创建生成任务"
+	ProductionContextChangedMessage                    = "原镜头已删除或制作版本已变更，无法继续此任务；请回到制片页确认当前镜头"
 	ResourceNotReadyMessage                            = "参考素材还没准备好，请确认文件已上传完成后再试"
 	TaskInputInvalidMessage                            = "任务输入无法解析，请重新提交"
 	RetryNotRetryableMessage                           = "任务已被其他请求重新入队，请勿重复重试"
@@ -90,6 +91,16 @@ func mapPersistError(err error, req CreateRequest, present Presenter, limit int)
 }
 
 func mapTaskScopeError(err error) error {
+	if errors.Is(err, repository.ErrProjectDeliveryBusy) {
+		failure := kernel.WrapAppError(kernel.CodeConflict, "已有其他交付任务正在执行，请完成后再恢复此交付", err)
+		failure.Reason = "delivery_in_progress"
+		return failure
+	}
+	if errors.Is(err, repository.ErrProjectRevisionConflict) {
+		failure := kernel.WrapAppError(kernel.CodeConflict, ProductionContextChangedMessage, err)
+		failure.Reason = "production_context_changed"
+		return failure
+	}
 	if errors.Is(err, repository.ErrTaskScopeArchived) {
 		return kernel.BadAuthRequest(TaskScopeArchivedMessage)
 	}

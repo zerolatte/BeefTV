@@ -53,7 +53,7 @@ func TestRegisterTaskOutputFromTaskUsesNestedMetadataAndCanonicalResource(t *tes
 	}
 	task := model.Task{
 		ID: "task-nested-1", UserID: "user-1", ProjectID: project.ID, Type: "canvas_video", Status: model.TaskStatusSucceeded,
-		Prompt: "nested", InputJSON: "encrypted-not-used", ResultJSON: `{"mode":"video","outputs":[{"clip":{"storageKey":"resource:resource-nested-1"}}]}`,
+		Prompt: "nested", InputJSON: "encrypted-not-used", ResultJSON: `{"mode":"video","video":{"storageKey":"resource:resource-nested-1"}}`,
 		CreatedAt: now, UpdatedAt: now,
 	}
 	for _, item := range []any{&resource, &task} {
@@ -72,8 +72,8 @@ func TestRegisterTaskOutputFromTaskUsesNestedMetadataAndCanonicalResource(t *tes
 	if artifact.ResourceID != resource.ID || artifact.MetadataJSON != `{"model":"MiniMax-H3"}` {
 		t.Fatalf("artifact = %+v", artifact)
 	}
-	assetID := GeneratedEntityID("asset", task.ID)
-	versionID := GeneratedEntityID("version", task.ID)
+	assetID := GeneratedEntityID("asset", task.ID+":"+resource.ID)
+	versionID := GeneratedEntityID("version", task.ID+":"+resource.ID)
 	var asset model.Asset
 	if err := db.First(&asset, "id = ?", assetID).Error; err != nil {
 		t.Fatal(err)
@@ -112,7 +112,7 @@ func TestRegisterTaskOutputFromTaskKeepsTopLevelOverMetadata(t *testing.T) {
 	}
 	task := model.Task{
 		ID: "task-precedence-1", UserID: "user-1", ProjectID: project.ID, Type: "canvas_video", Status: model.TaskStatusSucceeded,
-		ResultJSON: `{"video":{"storageKey":"resource:resource-foreign-meta"}}`, CreatedAt: now, UpdatedAt: now,
+		ResultJSON: `{"video":{"storageKey":"resource:resource-owned"}}`, CreatedAt: now, UpdatedAt: now,
 	}
 	for _, item := range []any{&owned, &foreign, &task} {
 		if err := db.Create(item).Error; err != nil {
@@ -233,7 +233,7 @@ func TestRegisterTaskOutputFromTaskIsIdempotentForTheSameTask(t *testing.T) {
 	if instanceAfterRetry.Revision != instanceAfterFirst.Revision {
 		t.Fatalf("retry revision = %d, want %d", instanceAfterRetry.Revision, instanceAfterFirst.Revision)
 	}
-	assetID := GeneratedEntityID("asset", task.ID)
+	assetID := GeneratedEntityID("asset", task.ID+":"+resource.ID)
 	var count int64
 	if err := db.Table("assets").Where("id = ?", assetID).Count(&count).Error; err != nil || count != 1 {
 		t.Fatalf("deterministic asset count = %d, err = %v", count, err)

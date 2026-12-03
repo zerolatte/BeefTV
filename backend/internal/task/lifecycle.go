@@ -15,19 +15,31 @@ import (
 )
 
 func (s *Service) Retry(userID, id string) (*model.Task, error) {
-	return s.retry(userID, id, nil)
+	return s.retry(userID, id, nil, "")
 }
 
 // RetryWithCredentialRefresh is an in-process retry command. It can update
 // only connection credentials of an unaccepted task; request content and the
 // original admission identity are immutable. HTTP callers cannot set it.
 func (s *Service) RetryWithCredentialRefresh(userID, id, expectedInputJSON, inputJSON string) (*model.Task, error) {
-	return s.retry(userID, id, &retryCredentialRefresh{expectedInputJSON, inputJSON})
+	return s.retry(userID, id, &retryCredentialRefresh{expectedInputJSON, inputJSON}, "")
 }
 
-func (s *Service) retry(userID, id string, refresh *retryCredentialRefresh) (*model.Task, error) {
-	if s.admission != nil {
+func (s *Service) RetryDeliveryTask(userID, id, deliveryID string) (*model.Task, error) {
+	if deliveryID == "" {
+		return nil, kernel.BadAuthRequest("交付身份不能为空")
+	}
+	return s.retry(userID, id, nil, deliveryID)
+}
+
+func (s *Service) retry(userID, id string, refresh *retryCredentialRefresh, deliveryID string) (*model.Task, error) {
+	if s.admission != nil && deliveryID == "" {
 		return nil, kernel.Forbidden("平台重新生成需要新报价和新任务")
+	}
+	if s.admission != nil {
+		if err := s.admission.Authorize(userID); err != nil {
+			return nil, err
+		}
 	}
 	if s.deps.Runtime == nil || s.deps.Images == nil || s.deps.Failures == nil || s.deps.Secrets == nil || s.deps.Catalog == nil || s.deps.Media == nil || s.deps.Policy == nil || s.deps.Projects == nil || s.deps.Present == nil {
 		return nil, unavailable()
@@ -41,6 +53,12 @@ func (s *Service) retry(userID, id string, refresh *retryCredentialRefresh) (*mo
 	task, err := s.store.TaskForUser(userID, id)
 	if err != nil {
 		return nil, err
+	}
+	if deliveryID != "" {
+		var input TimelineRenderInput
+		if task.Type != model.TaskTypeTimelineRender || json.Unmarshal([]byte(task.InputJSON), &input) != nil || input.DeliveryID != deliveryID {
+			return nil, kernel.Forbidden("任务不属于此交付")
+		}
 	}
 	if task.CreationSubmissionID != nil {
 		return nil, kernel.NewAppError(kernel.CodeConflict, CreationRetryConflictMessage)
@@ -100,11 +118,13 @@ func (s *Service) retry(userID, id string, refresh *retryCredentialRefresh) (*mo
 	if err := json.Unmarshal([]byte(decryptedInput), &taskInput); err != nil {
 		return nil, err
 	}
-	if err := s.deps.Catalog.PrepareRetry(task, taskInput); err != nil {
-		return nil, err
-	}
-	if err := s.deps.Catalog.RequireCustomChannels(taskInput); err != nil {
-		return nil, err
+	if deliveryID == "" {
+		if err := s.deps.Catalog.PrepareRetry(task, taskInput); err != nil {
+			return nil, err
+		}
+		if err := s.deps.Catalog.RequireCustomChannels(taskInput); err != nil {
+			return nil, err
+		}
 	}
 	// A resumed provider task already owns its uploaded references. Only fresh
 	// submissions should be blocked by the current local-media contract.

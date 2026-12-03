@@ -136,17 +136,12 @@ export async function generateChapterStoryboard(input: ChapterStoryboardGenerati
         input: {
             // 后端只在 video_ 前缀的任务上兜底 mode，文本任务必须显式带上。
             mode: "text",
-            canvasAssets: input.assets,
-            requirements: "输出可直接写入分镜制作并继续生成分镜图、动作预演和镜头视频的分镜表。",
-            projectStyle: input.projectStyle,
-            characters: input.characters,
-            shotDurationSeconds: 0,
-            shotCount: 0,
             config: backendProviderConfig(config),
             metadata: {
                 domainProjectId: input.projectId,
                 chapterId: input.chapterId,
                 source: "short-drama-chapter-storyboard",
+                promptTemplateOperation: PromptTemplateOperation.StoryboardPlan,
                 ...skillExecution.metadata,
                 approvedRevision: input.approvedRevision,
                 approvedShotIds: input.approvedShotIds.slice(),

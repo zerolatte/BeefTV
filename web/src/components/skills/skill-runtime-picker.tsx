@@ -1,3 +1,4 @@
+import { isPlatformWorkspaceMode } from "@/services/workspace-mode";
 import { useEffect, useMemo, useState } from "react";
 import { Select } from "antd";
 
@@ -9,6 +10,7 @@ export function useSkillRuntimeCatalog() {
     const [loading, setLoading] = useState(true);
 
     useEffect(() => {
+        if (isPlatformWorkspaceMode()) { setLoading(false); return; }
         let cancelled = false;
         listAddedSkills()
             .then((result) => {

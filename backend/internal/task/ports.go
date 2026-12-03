@@ -80,6 +80,12 @@ type Projects interface {
 	EnsureActive(userID, canvasOrProjectID string) error
 }
 
+// Production 在入队前验证制作身份并冻结服务端剧本上下文。
+type Production interface {
+	PrepareProductionInput(userID, scopeID string, input map[string]any) (map[string]any, error)
+	RecordProductionAdmission(userID, operationID string, failure error) error
+}
+
 // OwnedMedia loads an owner-scoped resource for local executor validation.
 // Task never imports asset/app to rebuild authorization itself.
 type OwnedMedia interface {
@@ -175,6 +181,7 @@ type Activity interface {
 // local cancel has already been committed. Specialized local executors never
 // require Catalog, Secrets, Media, or TextReplay.
 type Dependencies struct {
+	Production             Production
 	BindTranscriptionModel func(string) (string, error)
 	Catalog                Catalog
 	Secrets                Secrets

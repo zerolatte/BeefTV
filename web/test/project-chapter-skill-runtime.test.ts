@@ -1,21 +1,41 @@
 import { expect, test } from "bun:test";
+import { generateChapterStoryboard } from "@/pages/projects/detail/project-chapter-ai";
+import { apiClient } from "@/services/api/request";
+import type { GenerationTask } from "@/services/api/task-center";
+import { defaultConfig } from "@/stores/use-config-store";
 
-test("章节页直接生成到分镜制作，并通过共享选择器执行技能", async () => {
-    const source = await Bun.file(new URL("../src/pages/projects/detail/chapters.tsx", import.meta.url)).text();
-    expect(source).not.toContain("导入分镜");
-    expect(source).not.toContain("importStoryboardToCanvas");
-    expect(source).not.toContain("在画布中分镜");
-    expect(source).toContain("生成到分镜制作");
-    expect(source).toContain("replaceProjectUnitShots");
-    expect(source).toContain("approvedRevision");
-    expect(source).toContain("approvedShotIds");
-    expect(source).toContain("detail.project.revision");
-    expect(source).toContain("/storyboard`");
-    expect(source).toContain('<SkillRuntimePicker profile="shortDrama"');
-    expect(source.match(/<ModelPicker config=\{effectiveConfig\} capability="text"/g)).toHaveLength(2);
-    expect(source).toContain("chapterAnalysisInput(selectedTextModel)");
-    expect(source).toContain("const textModel = selectedTextModel");
-    expect(source).toContain("generateChapterStoryboard");
+test("章节分镜通过现有文本任务返回待预览结果，不自动写入镜头", async () => {
+    const originalAdapter = apiClient.defaults.adapter;
+    const requests: { method?: string; url?: string; body?: unknown }[] = [];
+    const task: GenerationTask = {
+        id: "chapter-storyboard-task", projectId: "project-1", type: "canvas_text", status: "succeeded", prompt: "", attempts: 1, createdAt: "", updatedAt: "",
+        resultJson: JSON.stringify({ mode: "text", text: JSON.stringify({ rows: [{ plotDescription: "雨夜来信", durationSeconds: 5, dialogue: "请进" }] }) }),
+    };
+    apiClient.defaults.adapter = async (config) => {
+        requests.push({ method: config.method, url: config.url, ...(config.data ? { body: JSON.parse(config.data) } : {}) });
+        if (config.url !== "/tasks" && config.url !== `/tasks/${task.id}`) throw new Error("不应发起额外写入");
+        return { config, status: 200, statusText: "OK", headers: {}, data: { code: 0, data: task, msg: "", reason: "" } };
+    };
+    try {
+        const result = await generateChapterStoryboard({
+            projectId: "project-1", chapterId: "chapter-1", chapterTitle: "雨夜来信", sourceText: "林默推门，屋内传来请进。",
+            projectStyle: { presetId: "urban-live-action", title: "都市写实", prompt: "都市写实" }, characters: [], assets: [],
+            config: { ...defaultConfig, model: "test-text", textModel: "test-text" }, skills: [], selectedSkillIds: [], approvedRevision: 3, approvedShotIds: ["shot-1"],
+        });
+        expect(result.taskId).toBe(task.id);
+        expect(result.rows).toHaveLength(1);
+        expect(result.rows[0]).toMatchObject({ plotDescription: "雨夜来信", dialogue: "请进", durationSeconds: 5 });
+        expect(requests.filter((request) => request.method !== "get")).toEqual([expect.objectContaining({
+            method: "post", url: "/tasks", body: expect.objectContaining({
+                projectId: "project-1", type: "canvas_text", operation: "storyboard", model: "test-text",
+                input: expect.objectContaining({ mode: "text", metadata: expect.objectContaining({
+                    domainProjectId: "project-1", chapterId: "chapter-1", source: "short-drama-chapter-storyboard", approvedRevision: 3, approvedShotIds: ["shot-1"],
+                }) }),
+            }),
+        })]);
+    } finally {
+        apiClient.defaults.adapter = originalAdapter;
+    }
 });
 
 test("镜头画面使用已绑定资产的 @ 引用编辑器", async () => {

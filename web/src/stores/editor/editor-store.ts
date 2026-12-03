@@ -15,6 +15,7 @@ import {
     type EditorHistory,
 } from "@/lib/timeline/editor-history";
 import { getEditorCommandRegistry, type EditCommand, type EditorCommandRegistry } from "@/lib/timeline/editor-commands";
+import { quantizeTimelineMs } from "@/lib/timeline/timeline-time";
 
 export type SaveTimeline = (project: TimelineProject) => Promise<void>;
 
@@ -88,7 +89,7 @@ export function createEditorStore(options: EditorStoreOptions = {}): UseBoundSto
             const chain = saveChain
                 .then(() => saveTimeline!(project))
                 .then(
-                    () => set({ saving: false, isDirty: false, saveError: null, lastSavedAt: Date.now() }),
+                    () => set({ saving: false, isDirty: get().project !== project, saveError: null, lastSavedAt: Date.now() }),
                     (err: unknown) => set({ saving: false, saveError: err instanceof Error ? err.message : String(err), isDirty: true }),
                 ).finally(() => { pendingSaves -= 1; });
             saveChain = chain;
@@ -117,7 +118,7 @@ export function createEditorStore(options: EditorStoreOptions = {}): UseBoundSto
 
             selectClip: (id) => set({ selectedClipId: id }),
 
-            setTransportMs: (ms) => set({ transportMs: Number.isFinite(ms) ? Math.max(0, Math.round(ms)) : 0 }),
+            setTransportMs: (ms) => set({ transportMs: Number.isFinite(ms) ? Math.max(0, quantizeTimelineMs(ms)) : 0 }),
 
             load: (project) => {
                 if (saveTimer) {

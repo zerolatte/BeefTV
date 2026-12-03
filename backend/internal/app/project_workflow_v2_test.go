@@ -23,8 +23,9 @@ func newProjectWorkflowV2TestService(t *testing.T) (*Service, *gorm.DB) {
 		&model.Project{}, &model.ProjectUnit{}, &model.CanvasProject{}, &model.Asset{}, &model.AssetVersion{}, &model.ProjectAssetLink{}, &model.ProjectAssetCandidate{},
 		&model.AssetRepresentation{}, &model.CharacterVoiceBinding{},
 		&model.Shot{}, &model.ShotRevision{}, &model.ShotArtifact{}, &model.ShotAssetReference{},
+		&model.ShotApproval{}, &model.ProductionResourceReference{}, &model.UnitTimeline{}, &model.ProjectDelivery{},
 		&model.WorkflowTemplateVersion{}, &model.WorkflowInstance{}, &model.WorkflowStepInstance{}, &model.WorkflowStepTask{},
-		&model.ProductionTaskLink{}, &model.Task{}, &model.Resource{},
+		&model.ProductionTaskLink{}, &model.Task{}, &model.Resource{}, &model.Result{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +73,8 @@ func TestRegisterTaskOutputFromTaskPersistsMediaAssetAndArtifactIdempotently(t *
 	if err := service.RegisterTaskOutputFromTask(task); err != nil {
 		t.Fatal(err)
 	}
-	assetID := workflowGeneratedEntityID("asset", task.ID)
-	versionID := workflowGeneratedEntityID("version", task.ID)
+	assetID := workflowGeneratedEntityID("asset", task.ID+":"+resource.ID)
+	versionID := workflowGeneratedEntityID("version", task.ID+":"+resource.ID)
 	checks := []struct {
 		table string
 		where string
@@ -459,10 +460,9 @@ func TestDeleteProjectShotCleansRelationsAndCompactsPositions(t *testing.T) {
 	target := shots[1]
 	now := time.Now()
 	reference := model.ShotAssetReference{ID: "delete-reference-1", ShotID: target.ID, AssetVersionID: "asset-version-1", Role: "reference", Status: "linked", CreatedAt: now}
-	artifact := model.ShotArtifact{ID: "delete-artifact-1", ProjectID: project.ID, UnitID: unit.ID, ShotID: target.ID, RevisionID: target.CurrentRevisionID, Type: "video", Version: 1, Status: "ready", Selected: true, CreatedAt: now, UpdatedAt: now}
 	candidate := model.ProjectAssetCandidate{ID: "delete-candidate-1", ProjectID: project.ID, UnitID: unit.ID, ShotID: target.ID, Name: "雨伞", Category: model.AssetCategory("prop"), Status: "pending_confirmation", DetailsJSON: "{}", CreatedAt: now, UpdatedAt: now}
-	productionLink := model.ProductionTaskLink{ID: "delete-production-link-1", TaskID: "delete-task-1", ProjectID: project.ID, UnitID: unit.ID, ShotID: target.ID, ArtifactType: "video", CreatedAt: now, UpdatedAt: now}
-	for _, item := range []any{&reference, &artifact, &candidate, &productionLink} {
+	// 未制作的镜头可以清理引用与排序；已有产物或任务的镜头由独立保护测试覆盖。
+	for _, item := range []any{&reference, &candidate} {
 		if err := db.Create(item).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -559,7 +559,7 @@ func TestRegisterTaskOutputAcceptsLinkedCanvasAndCreatesShotArtifact(t *testing.
 		t.Fatal(err)
 	}
 	canvas := model.CanvasProject{ID: "canvas-1", UserID: "user-1", ProjectID: project.ID, Title: "探索画布", CreatedAt: time.Now(), UpdatedAt: time.Now()}
-	task := model.Task{ID: "task-1", UserID: "user-1", ProjectID: canvas.ID, Status: model.TaskStatusSucceeded, ResultJSON: `{}`, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	task := model.Task{ID: "task-1", UserID: "user-1", ProjectID: canvas.ID, Type: "canvas_image", Status: model.TaskStatusSucceeded, ResultJSON: `{"mode":"image","images":[{"resourceId":"resource-1","storageKey":"resource:resource-1"}]}`, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	resource := model.Resource{ID: "resource-1", UserID: "user-1", Kind: "image", Status: model.ResourceStatusReady, CreatedAt: time.Now(), UpdatedAt: time.Now()}
 	for _, item := range []any{&canvas, &task, &resource} {
 		if err := db.Create(item).Error; err != nil {
@@ -567,7 +567,7 @@ func TestRegisterTaskOutputAcceptsLinkedCanvasAndCreatesShotArtifact(t *testing.
 		}
 	}
 	step := workflow.Steps[0]
-	updatedStep, err := service.ProjectService().RegisterTaskOutput("user-1", project.ID, step.ID, RegisterTaskOutputRequest{TaskID: task.ID, UnitID: unit.ID, ShotID: shot.ID, ArtifactType: "storyboard", ResourceID: resource.ID, MediaType: "image"})
+	updatedStep, err := service.ProjectService().RegisterTaskOutput("user-1", project.ID, step.ID, RegisterTaskOutputRequest{TaskID: task.ID, UnitID: unit.ID, ShotID: shot.ID, ShotRevisionID: shot.CurrentRevisionID, ArtifactType: "storyboard", ResourceID: resource.ID, MediaType: "image"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -592,7 +592,7 @@ func TestRegisterTaskOutputAcceptsLinkedCanvasAndCreatesShotArtifact(t *testing.
 	if err := db.First(&storedArtifact, "task_id = ?", task.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if storedArtifact.Type != "storyboard" || storedArtifact.Status != "ready" || !storedArtifact.Selected {
+	if storedArtifact.Type != "storyboard" || storedArtifact.Status != "ready" || storedArtifact.Selected {
 		t.Fatalf("unexpected shot artifact: %+v", storedArtifact)
 	}
 }

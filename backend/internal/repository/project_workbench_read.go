@@ -60,9 +60,9 @@ func (r *Repository) ProjectOverviewMetrics(projectID string) (ProjectOverviewMe
 			(SELECT COUNT(*) FROM project_asset_links WHERE project_id = ?) AS asset_count,
 			(SELECT COUNT(*) FROM shots WHERE project_id = ?) AS shot_count,
 			(SELECT COUNT(*) FROM project_asset_candidates WHERE project_id = ? AND status = 'pending_confirmation') AS pending_candidate_count,
-			(SELECT COUNT(DISTINCT shot_id) FROM shot_artifacts WHERE project_id = ? AND type = 'storyboard' AND selected = ? AND status = 'ready') AS ready_storyboard_count,
-			(SELECT COUNT(DISTINCT shot_id) FROM shot_artifacts WHERE project_id = ? AND type = 'action_board' AND selected = ? AND status = 'ready') AS ready_previz_count,
-			(SELECT COUNT(DISTINCT shot_id) FROM shot_artifacts WHERE project_id = ? AND type = 'video' AND selected = ? AND status = 'ready') AS ready_video_count,
+			(SELECT COUNT(*) FROM shot_approvals a JOIN shots s ON s.id = a.shot_id WHERE a.project_id = ? AND a.type = 'storyboard' AND (a.artifact_id <> '') = ? AND a.shot_revision_id = s.current_revision_id) AS ready_storyboard_count,
+			(SELECT COUNT(*) FROM shot_approvals a JOIN shots s ON s.id = a.shot_id WHERE a.project_id = ? AND a.type = 'action_board' AND (a.artifact_id <> '') = ? AND a.shot_revision_id = s.current_revision_id) AS ready_previz_count,
+			(SELECT COUNT(*) FROM shot_approvals a JOIN shots s ON s.id = a.shot_id WHERE a.project_id = ? AND a.type = 'video' AND (a.artifact_id <> '') = ? AND a.shot_revision_id = s.current_revision_id) AS ready_video_count,
 			(SELECT COUNT(*) FROM tasks WHERE project_id = ? AND type = ? AND status = ?) AS timeline_render_succeeded_count,
 			(SELECT COUNT(*) FROM shot_artifacts WHERE project_id = ? AND status = 'stale') AS stale_artifact_count
 `, projectID, projectID, model.ProjectUnitStatusCompleted, projectID, projectID, projectID, model.ProjectUnitStatusDraft, projectID, projectID, projectID, projectID, projectID, true, projectID, true, projectID, true, projectID, model.TaskTypeTimelineRender, model.TaskStatusSucceeded, projectID).Scan(&metrics).Error
@@ -102,6 +102,9 @@ func (r *Repository) ProjectUnitShotRevisions(projectID string, unitID string) (
 func (r *Repository) ProjectUnitShotArtifacts(projectID string, unitID string) ([]model.ShotArtifact, error) {
 	var artifacts []model.ShotArtifact
 	err := r.db.Where("project_id = ? AND unit_id = ?", projectID, unitID).Order("shot_id asc, type asc, version asc").Find(&artifacts).Error
+	if err == nil {
+		err = r.hydrateShotApprovals(artifacts)
+	}
 	return artifacts, err
 }
 

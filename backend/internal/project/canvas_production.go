@@ -117,9 +117,15 @@ func (s *Service) RegisterCanvasProductionTask(userID, projectID, canvasID strin
 		if task.Status != model.TaskStatusSucceeded {
 			return productionError("production_output_not_ready", "原任务尚未完成，请等待原任务结果")
 		}
-		outputs := localtask.CanonicalOutputs(task.ResultJSON, task.Type)
-		resourceID, mediaType := "", ""
+		outputs, err := bound.productionTaskOutputs(*task)
+		if err != nil {
+			return err
+		}
+		resourceID, mediaType, outputRole := "", "", "output"
 		for _, output := range outputs {
+			if output.MaterializationErrorCode != "" {
+				continue
+			}
 			if req.ResourceID != "" && output.ResourceID != req.ResourceID {
 				continue
 			}
@@ -128,6 +134,7 @@ func (s *Service) RegisterCanvasProductionTask(userID, projectID, canvasID strin
 			}
 			resourceID = output.ResourceID
 			mediaType = output.MediaType
+			outputRole = localtask.OutputRole(output.OutputIndex)
 			break
 		}
 		if resourceID == "" {
@@ -160,9 +167,6 @@ func (s *Service) RegisterCanvasProductionTask(userID, projectID, canvasID strin
 			return err
 		}
 		for _, artifact := range artifacts {
-			if artifact.ResourceID != resourceID {
-				return productionError("production_task_already_linked", "此任务已关联其他产物，请使用已有制作记录")
-			}
 			if artifact.RevisionID != current.ShotRevisionID {
 				return productionError("production_output_revision_mismatch", "此任务已登记在旧镜头版本中，原素材仍保留，请查看已有制作记录")
 			}
@@ -185,7 +189,7 @@ func (s *Service) RegisterCanvasProductionTask(userID, projectID, canvasID strin
 		if err != nil {
 			return err
 		}
-		step, err := bound.RegisterTaskOutput(userID, projectID, current.WorkflowStepID, RegisterTaskOutputRequest{TaskID: task.ID, CanvasID: canvasID, UnitID: current.UnitID, ShotID: current.ShotID, ShotRevisionID: current.ShotRevisionID, ArtifactType: current.ArtifactType, ResourceID: resourceID, MediaType: mediaType, AssetVersionID: versionID, Role: "output", MetadataJSON: `{"source":"canvas_explicit_assignment"}`})
+		step, err := bound.RegisterTaskOutput(userID, projectID, current.WorkflowStepID, RegisterTaskOutputRequest{TaskID: task.ID, CanvasID: canvasID, UnitID: current.UnitID, ShotID: current.ShotID, ShotRevisionID: current.ShotRevisionID, ArtifactType: current.ArtifactType, ResourceID: resourceID, MediaType: mediaType, AssetVersionID: versionID, Role: outputRole, MetadataJSON: `{"source":"canvas_explicit_assignment"}`})
 		if err != nil {
 			return err
 		}

@@ -11,7 +11,7 @@ import { loadAgentsPage, loadAssetsPage, loadCanvasPage, loadCanvasProjectPage, 
 import { CanvasRefreshShell } from "@/pages/canvas/canvas-refresh-shell";
 import { PlatformCreditShortageHost } from "@/pages/platform/credit-shortage-host";
 import RouteErrorPage from "@/pages/route-error";
-import { isLocalWorkspaceMode, isPlatformWorkspaceMode } from "@/services/workspace-mode";
+import { isPlatformWorkspaceMode } from "@/services/workspace-mode";
 import { useUserStore } from "@/stores/use-user-store";
 
 const CreditsPage = lazy(() => import("@/pages/platform/credits"));
@@ -26,6 +26,7 @@ const CreatePage = lazy(loadCreatePage);
 const NotFound = lazy(() => import("@/pages/not-found"));
 const PluginsPage = lazy(() => import("@/pages/plugins"));
 const ProjectDetailPage = lazy(loadProjectDetailPage);
+const ProjectsPage = lazy(() => import("@/pages/projects"));
 const SettingsPage = lazy(() => import("@/pages/settings"));
 const SkillsPage = lazy(() => import("@/pages/skills/marketplace"));
 const TestVoiceRecording = lazy(() => import("@/pages/test-voice-recording"));
@@ -61,9 +62,6 @@ function WorkspaceLayout() {
 }
 
 function LocalAwareProjectRoute() {
-    const { projectId } = useParams();
-    const localMode = isLocalWorkspaceMode();
-    if (localMode && projectId) return <Navigate to={`/canvas/${projectId}`} replace />;
     return deferred(<ProjectDetailPage />);
 }
 
@@ -156,13 +154,13 @@ export const router = createWorkspaceRouter([
             { path: "/test-voice-recording", element: deferred(<TestVoiceRecording />) },
             {
                 path: "/projects",
-                element: deferred(<CanvasPage />),
+                element: deferred(<ProjectsPage />),
             },
             // LibTV 使用单数 `/project` 作为项目库入口；直接渲染本地项目库，
             // 保留原始 URL，避免像素复刻时出现一次重定向造成的布局/加载闪烁。
             {
                 path: "/project",
-                element: deferred(<CanvasPage />),
+                element: <Navigate to="/projects" replace />,
             },
             {
                 path: "/projects/:projectId",
@@ -182,6 +180,7 @@ export const router = createWorkspaceRouter([
                 path: "/projects/:projectId/workflow/:unitId/:stage",
                 element: <LocalAwareProjectRoute />,
             },
+            { path: "/projects/:projectId/editor/:editorUnitId", element: <LocalAwareProjectRoute /> },
             { path: "/canvas", element: deferred(<CanvasPage />) },
             { path: "/canvas/:id", element: <CanvasProjectPage /> },
         ],

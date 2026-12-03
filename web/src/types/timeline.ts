@@ -88,6 +88,15 @@ export type TimelineDirectMedia = {
 };
 
 export type TimelineClip = {
+    productionSource?: {
+        unitId: string;
+        shotId: string;
+        shotRevisionId: string;
+        artifactId: string;
+        resourceId: string;
+        approvalRevision: number;
+        keepVersion?: boolean;
+    };
     id: string;
     kind: TimelineClipKind;
     nodeId: string;

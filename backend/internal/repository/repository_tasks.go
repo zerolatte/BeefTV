@@ -73,8 +73,7 @@ func (r *Repository) ClaimNextTask(owner string, leaseDuration time.Duration) (*
 		query := tx.Where("(status = ? OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?))) AND (next_poll_at IS NULL OR next_poll_at <= ?)", model.TaskStatusQueued, model.TaskStatusRunning, now, now).
 			Order("created_at asc").Limit(1)
 		if r.platform {
-			// 停用账号禁止开始新提交，已经接受的上游任务仍须完成查询与结算。
-			query = query.Where("(user_id IN (SELECT id FROM platform_accounts WHERE status = ? AND must_change_password = ?) OR (status = ? AND provider_request_id <> '')) AND id IN (SELECT task_id FROM credit_reservations WHERE state IN ?)", model.UserStatusActive, false, model.TaskStatusRunning, []string{"reserved", "review"})
+			query = platformClaimableTasks(query)
 		}
 		result := query.Find(&task)
 		if result.Error != nil {
@@ -86,6 +85,9 @@ func (r *Repository) ClaimNextTask(owner string, leaseDuration time.Duration) (*
 		}
 		claim := tx.Model(&model.Task{}).Where("id = ?", task.ID).
 			Where("(status = ? OR (status = ? AND (lease_expires_at IS NULL OR lease_expires_at <= ?))) AND (next_poll_at IS NULL OR next_poll_at <= ?)", model.TaskStatusQueued, model.TaskStatusRunning, now, now)
+		if r.platform {
+			claim = platformClaimableTasks(claim)
+		}
 		updated := claim.
 			Updates(map[string]any{
 				"status":           model.TaskStatusRunning,
@@ -158,29 +160,40 @@ func (r *Repository) DeferRunningTaskForProviderPoll(id string, owner string, st
 
 // 人工恢复仅锁定失败任务；旧 worker 的租约可覆盖，但未过期的人工恢复租约不能并发抢占。
 func (r *Repository) ClaimFailedTaskProviderRecovery(id string, userID string, owner string, leaseDuration time.Duration) error {
-	now := time.Now()
-	query := r.db.Model(&model.Task{}).Where(
-		"id = ? AND status = ? AND (lease_owner = '' OR lease_owner NOT LIKE ? OR lease_expires_at IS NULL OR lease_expires_at <= ?)",
-		id, model.TaskStatusFailed, "manual-recovery:%", now,
-	)
-	if strings.TrimSpace(userID) != "" {
-		query = query.Where("user_id = ?", userID)
-	}
-	if r.platform {
-		query = query.Where("id IN (SELECT task_id FROM credit_reservations WHERE state IN ?) AND (lease_owner = '' OR lease_expires_at IS NULL OR lease_expires_at <= ?)", []string{"reserved", "review"}, now)
-	}
-	result := query.Updates(map[string]any{
-		"lease_owner":      owner,
-		"lease_expires_at": now.Add(leaseDuration),
-		"updated_at":       now,
+	return withImmediateTransaction(r.db, func(tx *gorm.DB) error {
+		now := time.Now()
+		query := tx.Model(&model.Task{}).Where(
+			"id = ? AND status = ? AND (lease_owner = '' OR lease_owner NOT LIKE ? OR lease_expires_at IS NULL OR lease_expires_at <= ?)",
+			id, model.TaskStatusFailed, "manual-recovery:%", now,
+		)
+		if strings.TrimSpace(userID) != "" {
+			query = query.Where("user_id = ?", userID)
+		}
+		if r.platform {
+			query = query.Where("id IN (SELECT task_id FROM credit_reservations WHERE state IN ?) AND (lease_owner = '' OR lease_expires_at IS NULL OR lease_expires_at <= ?)", []string{"reserved", "review"}, now)
+		}
+		var task model.Task
+		if err := query.Session(&gorm.Session{}).First(&task).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrTaskProviderRecoveryConflict
+		} else if err != nil {
+			return err
+		}
+		if err := validateProductionTaskIdentityTx(tx, &task, false); err != nil {
+			return err
+		}
+		result := query.Updates(map[string]any{
+			"lease_owner":      owner,
+			"lease_expires_at": now.Add(leaseDuration),
+			"updated_at":       now,
+		})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrTaskProviderRecoveryConflict
+		}
+		return nil
 	})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected != 1 {
-		return ErrTaskProviderRecoveryConflict
-	}
-	return nil
 }
 
 func (r *Repository) ReleaseTaskProviderRecovery(id string, owner string) error {

@@ -31,6 +31,7 @@ import {
 
 import { useEditorStoreContext } from "@/components/editor/editor-context";
 import { formatTimelineTime } from "@/lib/timeline/timeline-view";
+import { quantizeTimelineMs } from "@/lib/timeline/timeline-time";
 import { resolveMediaUrl } from "@/services/file-storage";
 import { useResourceVideoPlayback } from "@/hooks/use-resource-video-playback";
 import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
@@ -146,7 +147,7 @@ export function EditorPreviewMonitor() {
 
     const syncPlayback = useCallback(
         (ms: number) => {
-            const t = Math.max(0, Math.min(durationMs, Math.round(ms)));
+            const t = Math.max(0, Math.min(durationMs, quantizeTimelineMs(ms)));
             playbackRef.current = t;
             setPlaybackMs(t);
             setTransportMs(t);
@@ -223,12 +224,12 @@ export function EditorPreviewMonitor() {
         rafRef.current = requestAnimationFrame(tick);
     }, [durationMs, project, stop, setTransportMs]);
 
-    // 项目切换/时长变化时重置播放
+    // 项目切换由 store.load 重置 transport；编辑仍暂停播放，但不能清空播放头和吸附目标。
+    // 仅时长缩短导致越界时停在新结尾，避免旧播放循环继续使用变更前的时长。
     useEffect(() => {
-        syncPlayback(0);
+        if (playbackRef.current > durationMs) syncPlayback(durationMs);
         stop();
-        // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [project, durationMs]);
+    }, [project, durationMs, syncPlayback, stop]);
 
     useEffect(() => () => stop(), [stop]);
 
@@ -259,7 +260,7 @@ export function EditorPreviewMonitor() {
         if (v.readyState < HTMLMediaElement.HAVE_METADATA) return;
         applyVideoPosition(v);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [playbackMs, videoSrc, activeClip?.id]);
+    }, [playbackMs, videoSrc, activeClip?.id, activeClip?.startMs, activeClip?.sourceStartMs]);
 
     // 播放/暂停：真实驱动浏览器管线（画面 + 声音）。
     useEffect(() => {

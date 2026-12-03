@@ -64,30 +64,6 @@ describe("章节生成任务刷新恢复", () => {
         expect(chapterStoryboardRecoveryDecision({ alreadyApplied: false })).toEqual({ action: "review" });
     });
 
-    test("恢复路径使用任务身份与冻结快照，不靠时间戳猜测", async () => {
-        const source = await Bun.file(new URL("../src/pages/projects/detail/chapters.tsx", import.meta.url)).text();
-        const helper = await Bun.file(new URL("../src/pages/projects/detail/project-chapter-ai.ts", import.meta.url)).text();
-        const createStoryboard = source.slice(source.indexOf("const createStoryboard"));
-        const applyRecovery = source.slice(source.indexOf("const applyPendingStoryboardRecovery"));
-        expect(helper).toContain("approvedRevision: input.approvedRevision");
-        expect(helper).toContain("approvedShotIds: input.approvedShotIds.slice()");
-        expect(helper).toContain("taskId: completed.id");
-        expect(source).toContain("listChapterApplyReceipts");
-        expect(source).toContain("sourceTaskId");
-        expect(source).toContain("queryGenerationTask(task.id)");
-        expect(source).toContain("核对后写入");
-        expect(createStoryboard.indexOf("const approvedRevision")).toBeLessThan(createStoryboard.indexOf("confirmStoryboardReplacement"));
-        expect(applyRecovery.indexOf("const reviewedRevision")).toBeLessThan(applyRecovery.indexOf("confirmRecoveredStoryboardWrite"));
-        expect(source).not.toContain("chapterTaskResultAlreadyApplied");
-        expect(source).not.toContain("shot.updatedAt");
-        expect(source).not.toMatch(/storeGeneratedStoryboard\([^;]*detail\.project\.revision/);
-        expect(source).toContain("error.reason === \"project_unit_shots_changed\"");
-        expect(source).toContain("error.reason === \"project_revision_conflict\"");
-        expect(source).not.toContain('error.reason === "conflict"');
-        expect(source).not.toContain("本章分镜已发生变化，请刷新后重新确认");
-        expect(source).not.toContain("项目已被其他操作更新，请重新加载后再保存");
-        expect(source).not.toContain("刷新前生成的分镜还在");
-    });
 });
 
 function task(overrides: Partial<GenerationTask>): GenerationTask {

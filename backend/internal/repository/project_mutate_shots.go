@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"encoding/json"
 	"slices"
 	"sort"
 	"strings"
@@ -43,6 +44,22 @@ func (r *Repository) SaveShotWithRevisionActive(userID string, shot *model.Shot,
 			return err
 		}
 		revision.Version = currentVersion + 1
+		if !create && expectedCurrentRevisionID != "" {
+			var previous model.ShotRevision
+			if err := tx.First(&previous, "id = ? AND shot_id = ?", expectedCurrentRevisionID, shot.ID).Error; err != nil {
+				return err
+			}
+			revision.StyleProfileJSON = previous.StyleProfileJSON
+		} else {
+			var project model.Project
+			if err := tx.First(&project, "id = ?", shot.ProjectID).Error; err != nil {
+				return err
+			}
+			revision.StyleProfileJSON = project.StyleProfileJSON
+		}
+		if err := snapshotShotReferencesTx(tx, shot.ID, revision); err != nil {
+			return err
+		}
 		if err := tx.Create(revision).Error; err != nil {
 			return err
 		}
@@ -72,7 +89,8 @@ func (r *Repository) ReplaceProjectUnitShotsActive(userID, projectID, unitID str
 }
 
 func replaceProjectUnitShotsTx(tx *gorm.DB, userID, projectID, unitID string, shots []model.Shot, revisions []model.ShotRevision, references []model.ShotAssetReference, expectedShotIDs []string, expectedShotPointers map[string]string, expectedRevision int64) error {
-	if _, err := requireActiveProjectTx(tx, userID, projectID); err != nil {
+	project, err := requireActiveProjectTx(tx, userID, projectID)
+	if err != nil {
 		return err
 	}
 	if err := requireProjectUnitTx(tx, projectID, unitID); err != nil {
@@ -96,6 +114,9 @@ func replaceProjectUnitShotsTx(tx *gorm.DB, userID, projectID, unitID string, sh
 		return err
 	}
 	shotIDs := tx.Model(&model.Shot{}).Select("id").Where("project_id = ? AND unit_id = ?", projectID, unitID)
+	if err := guardProductionShotsTx(tx, projectID, unitID, ""); err != nil {
+		return err
+	}
 	if err := tx.Where("project_id = ? AND unit_id = ?", projectID, unitID).Delete(&model.ShotArtifact{}).Error; err != nil {
 		return err
 	}
@@ -115,6 +136,20 @@ func replaceProjectUnitShotsTx(tx *gorm.DB, userID, projectID, unitID string, sh
 		return err
 	}
 	if len(revisions) > 0 {
+		for i := range revisions {
+			refs := []model.ShotAssetReference{}
+			for _, ref := range references {
+				if ref.ShotID == revisions[i].ShotID {
+					refs = append(refs, ref)
+				}
+			}
+			data, err := json.Marshal(refs)
+			if err != nil {
+				return err
+			}
+			revisions[i].AssetReferencesJSON = string(data)
+			revisions[i].StyleProfileJSON = project.StyleProfileJSON
+		}
 		if err := tx.Create(&revisions).Error; err != nil {
 			return err
 		}
@@ -141,6 +176,9 @@ func (r *Repository) DeleteProjectShotActive(userID, projectID, shotID string, u
 		}
 		var shot model.Shot
 		if err := tx.First(&shot, "id = ? AND project_id = ?", shotID, projectID).Error; err != nil {
+			return err
+		}
+		if err := guardProductionShotsTx(tx, projectID, "", shotID); err != nil {
 			return err
 		}
 		if err := tx.Where("project_id = ? AND shot_id = ?", projectID, shotID).Delete(&model.ProductionTaskLink{}).Error; err != nil {
@@ -218,6 +256,9 @@ func (r *Repository) UpsertShotAssetReferenceActive(userID, projectID string, re
 		if err := tx.First(&shot, "id = ? AND project_id = ?", reference.ShotID, projectID).Error; err != nil {
 			return err
 		}
+		if err := reviseShotReferencesTx(tx, &shot, userID, updatedAt); err != nil {
+			return err
+		}
 		if err := invalidateUnitWorkflowTx(tx, projectID, shot.UnitID, "storyboard", updatedAt); err != nil {
 			return err
 		}
@@ -244,6 +285,9 @@ func (r *Repository) DeleteShotAssetReferenceActive(userID, projectID, shotID, r
 		}
 		var shot model.Shot
 		if err := tx.First(&shot, "id = ? AND project_id = ?", shotID, projectID).Error; err != nil {
+			return err
+		}
+		if err := reviseShotReferencesTx(tx, &shot, userID, updatedAt); err != nil {
 			return err
 		}
 		if err := invalidateUnitWorkflowTx(tx, projectID, shot.UnitID, "storyboard", updatedAt); err != nil {

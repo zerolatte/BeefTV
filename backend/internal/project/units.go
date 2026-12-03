@@ -6,6 +6,7 @@ import (
 
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
+	"infinite-canvas/backend/internal/repository"
 )
 
 func (s *Service) CreateProjectUnit(userID string, projectID string, req CreateProjectUnitRequest) (model.ProjectUnit, error) {
@@ -96,7 +97,9 @@ func (s *Service) DeleteProjectUnit(userID string, projectID string, unitID stri
 	if _, err := s.repo.ProjectUnit(projectID, unitID); err != nil {
 		return err
 	}
-	return mapProjectWriteError(s.repo.DeleteProjectUnitActive(userID, projectID, unitID))
+	return mapProjectWriteError(s.withProductionDeletion(userID, projectID, unitID, "", func(repo *repository.Repository) error {
+		return repo.DeleteProjectUnitActive(userID, projectID, unitID)
+	}))
 }
 
 func newProjectUnit(projectID string, req CreateProjectUnitRequest, position int) (model.ProjectUnit, error) {

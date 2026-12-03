@@ -106,6 +106,25 @@ func registerProjectShotAndWorkflowRoutes(r *gin.RouterGroup, owners workspaceOw
 		}
 		ok(c, gin.H{"shots": shots})
 	})
+	r.PATCH("/projects/:id/units/:unitId/shots/reorder", func(c *gin.Context) {
+		user, err := currentUser(c, owners)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+		var req localproject.ReorderProjectUnitShotsRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, err)
+			return
+		}
+		result, err := projects.ReorderProjectUnitShots(user.ID, c.Param("id"), c.Param("unitId"), req)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	})
 	r.POST("/projects/:id/shots/:shotId/revisions", func(c *gin.Context) {
 		user, err := currentUser(c, owners)
 		if err != nil {

@@ -1,6 +1,8 @@
 import { registerPlugin } from "@/lib/plugins/plugin-registry";
 import type { PluginManifestV2, RegisteredPlugin } from "@/lib/plugins/plugin-types";
-import { registerEditorSlot } from "@/lib/plugins/editor-slot-registry";
+import { getEditorSlots, registerEditorSlot, unregisterEditorSlot, type EditorSlotRenderer } from "@/lib/plugins/editor-slot-registry";
+import type { EditorSlotKind } from "@/lib/plugins/plugin-types";
+import { isPlatformWorkspaceMode } from "@/services/workspace-mode";
 import { EditorTimelinePanel } from "./editor-timeline-panel";
 import { EditorPreviewMonitor } from "./editor-preview-monitor";
 import { EditorSubtitleTools } from "./editor-subtitle-tools";
@@ -39,53 +41,31 @@ const manifest: PluginManifestV2 = {
 export const editorShellPlugin: RegisteredPlugin = {
     manifest,
     editorSlots: manifest.contributes.editorSlots ?? [],
+    setup: () => { syncBuiltinEditorSlots(isPlatformWorkspaceMode()); },
 };
 
 registerPlugin(editorShellPlugin);
 
-registerEditorSlot({
-    pluginId: manifest.id,
-    slot: "timeline-panel",
-    render: () => <EditorTimelinePanel />,
-});
+const panels: Array<{ slot: EditorSlotKind; render: EditorSlotRenderer; platform: boolean }> = [
+    { slot: "timeline-panel", render: () => <EditorTimelinePanel />, platform: true },
+    { slot: "preview-renderer", render: () => <EditorPreviewMonitor />, platform: true },
+    { slot: "inspector", render: () => <EditorInspector />, platform: true },
+    { slot: "asset-ingest", render: () => <EditorAssetIngest />, platform: true },
+    { slot: "subtitle-tool", render: () => <EditorSubtitleTools />, platform: true },
+    { slot: "transcription-provider", render: () => <EditorTranscription />, platform: false },
+    { slot: "export-renderer", render: () => <EditorExport />, platform: false },
+    { slot: "ai-assistant", render: () => <EditorAiAssistant />, platform: false },
+];
 
-registerEditorSlot({
-    pluginId: manifest.id,
-    slot: "preview-renderer",
-    render: () => <EditorPreviewMonitor />,
-});
-registerEditorSlot({
-    pluginId: manifest.id,
-    slot: "inspector",
-    render: () => <EditorInspector />,
-});
+// 平台项目剪辑依赖这五个固定面板；通用执行器、转写和 AI 不随之开放。
+export function syncBuiltinEditorSlots(platform: boolean): void {
+    for (const panel of panels) {
+        if (platform && !panel.platform) {
+            unregisterEditorSlot(manifest.id, panel.slot);
+        } else if (!getEditorSlots(panel.slot).some(slot => slot.pluginId === manifest.id)) {
+            registerEditorSlot({ pluginId: manifest.id, slot: panel.slot, render: panel.render });
+        }
+    }
+}
 
-registerEditorSlot({
-    pluginId: manifest.id,
-    slot: "asset-ingest",
-    render: () => <EditorAssetIngest />,
-});
-
-registerEditorSlot({
-    pluginId: manifest.id,
-    slot: "subtitle-tool",
-    render: () => <EditorSubtitleTools />,
-});
-
-registerEditorSlot({
-    pluginId: manifest.id,
-    slot: "transcription-provider",
-    render: () => <EditorTranscription />,
-});
-
-registerEditorSlot({
-    pluginId: manifest.id,
-    slot: "export-renderer",
-    render: () => <EditorExport />,
-});
-
-registerEditorSlot({
-    pluginId: manifest.id,
-    slot: "ai-assistant",
-    render: () => <EditorAiAssistant />,
-});
+syncBuiltinEditorSlots(isPlatformWorkspaceMode());

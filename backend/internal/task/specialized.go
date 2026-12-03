@@ -69,11 +69,12 @@ func errUnsupportedLocalExecutor(taskType string) string {
 }
 
 type specializedAdmission struct {
-	kind      localExecutorKind
-	projectID string
-	input     map[string]any
-	traceID   string
-	requestID string
+	trustedDelivery bool
+	kind            localExecutorKind
+	projectID       string
+	input           map[string]any
+	traceID         string
+	requestID       string
 }
 
 func (s *Service) CreateTimelineRenderTask(userID string, req TimelineRenderCreateRequest) (*model.Task, error) {
@@ -89,9 +90,10 @@ func (s *Service) CreateTimelineRenderTask(userID string, req TimelineRenderCrea
 		return nil, kernel.BadAuthRequest(NoRenderableMediaMessage)
 	}
 	input, err := marshalLocalExecutorInput(TimelineRenderInput{
-		ProjectID: strings.TrimSpace(req.ProjectID),
-		Timeline:  req.Timeline,
-		Options:   req.Options,
+		DeliveryID: req.DeliveryID,
+		ProjectID:  strings.TrimSpace(req.ProjectID),
+		Timeline:   req.Timeline,
+		Options:    req.Options,
 	})
 	if err != nil {
 		return nil, err
@@ -113,11 +115,12 @@ func (s *Service) CreateTimelineRenderTask(userID string, req TimelineRenderCrea
 		input["metadata"] = metadata
 	}
 	return s.admitSpecialized(userID, specializedAdmission{
-		kind:      kind,
-		projectID: strings.TrimSpace(req.ProjectID),
-		input:     withClientOperation(input, req.ClientOperationID),
-		traceID:   req.TraceID,
-		requestID: req.RequestID,
+		trustedDelivery: req.DeliveryID != "",
+		kind:            kind,
+		projectID:       strings.TrimSpace(req.ProjectID),
+		input:           withClientOperation(input, req.ClientOperationID),
+		traceID:         req.TraceID,
+		requestID:       req.RequestID,
 	})
 }
 
@@ -219,8 +222,13 @@ func (s *Service) CreateDepthCaptureTask(userID string, req DepthCaptureCreateRe
 }
 
 func (s *Service) admitSpecialized(userID string, req specializedAdmission) (*model.Task, error) {
-	if s.admission != nil {
+	if s.admission != nil && !req.trustedDelivery {
 		return nil, kernel.Forbidden("此任务类型未在平台开放")
+	}
+	if s.admission != nil {
+		if err := s.admission.Authorize(userID); err != nil {
+			return nil, err
+		}
 	}
 	normalizedInput, err := NormalizeInput(req.input)
 	if err != nil {

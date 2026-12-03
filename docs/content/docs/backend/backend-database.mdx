@@ -275,6 +275,21 @@ HTTPS 图片提交前读取同源 `/models` 元数据，仅成功响应明确声
 - `idx_project_asset_candidates_project_unit_status`、`idx_project_asset_candidates_project_status_category`：章节候选和待确认分类队列。
 - `idx_tasks_user_project_created`：项目任务恢复读取。
 
+## 制作流程持久化
+
+制作数据在 schema v31 追加以下表。历史 `shot_artifacts.selected` 不转换成人工定稿。`shot_revisions.asset_references_json` 保存固定资产版本引用，`style_profile_json` 保存镜头风格快照；修改引用或显式应用项目风格建立新修订。早期工作区若尚无 `shot_revisions`，本次迁移先创建该表；已有表只追加缺失列，保留既有数据和历史字段。
+
+| 制作表 | 用途 | 关键约束 |
+| --- | --- | --- |
+| `shot_approvals` | 人工定稿与确认时镜头修订 | 镜头和产物类型唯一，修订号乐观锁；撤销保留版本行 |
+| `unit_timelines` | 每集完整剪辑文档 | 集唯一，提交期望修订；冲突不覆盖 |
+| `production_batches` | 本集一种媒体的生成批次 | 固定账号、项目、集和媒体类型 |
+| `production_batch_items` | 逐镜头受理回执 | 操作标识唯一；冻结请求及摘要；任务编号从任务账本读取 |
+| `project_deliveries` | 冻结交付快照与输出资源 | 账号和操作标识唯一；活动账号唯一，限制同时交付数 |
+| `production_resource_references` | 剪辑和交付资源引用 | 所有者、资源、类别、镜头复合主键；删除前检查 |
+
+定稿的 `selected`、`needsReview`、`approvalRevision` 是统一读取投影，生成成功不会确认定稿。已有产物、定稿、任务或剪辑引用的镜头不能删除或覆盖拆镜。交付快照独立保留资源引用。
+
 ## 模型渠道与目录
 
 | 表 | 用途 | 关键边界 |

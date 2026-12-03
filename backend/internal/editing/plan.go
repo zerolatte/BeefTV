@@ -56,21 +56,33 @@ type Track struct {
 }
 
 type Clip struct {
-	ID                 string       `json:"id"`
-	Kind               string       `json:"kind"`
-	NodeID             string       `json:"nodeId"`
-	TrackID            string       `json:"trackId"`
-	StartMs            int64        `json:"startMs"`
-	DurationMs         int64        `json:"durationMs"`
-	SourceStartMs      int64        `json:"sourceStartMs"`
-	SourceDurationMs   int64        `json:"sourceDurationMs"`
-	Volume             float64      `json:"volume"`
-	FadeInMs           int64        `json:"fadeInMs"`
-	FadeOutMs          int64        `json:"fadeOutMs"`
-	Text               string       `json:"text"`
-	DirectMedia        *DirectMedia `json:"directMedia"`
-	Title              string       `json:"title,omitempty"`
-	SubtitleEntryIndex *int         `json:"subtitleEntryIndex,omitempty"`
+	ProductionSource   *ProductionSource `json:"productionSource,omitempty"`
+	ID                 string            `json:"id"`
+	Kind               string            `json:"kind"`
+	NodeID             string            `json:"nodeId"`
+	TrackID            string            `json:"trackId"`
+	StartMs            int64             `json:"startMs"`
+	DurationMs         int64             `json:"durationMs"`
+	SourceStartMs      int64             `json:"sourceStartMs"`
+	SourceDurationMs   int64             `json:"sourceDurationMs"`
+	Volume             float64           `json:"volume"`
+	FadeInMs           int64             `json:"fadeInMs"`
+	FadeOutMs          int64             `json:"fadeOutMs"`
+	Text               string            `json:"text"`
+	DirectMedia        *DirectMedia      `json:"directMedia"`
+	Title              string            `json:"title,omitempty"`
+	SubtitleEntryIndex *int              `json:"subtitleEntryIndex,omitempty"`
+}
+
+// ProductionSource 固定剪辑采用的镜头产物，后续定稿不会隐式替换它。
+type ProductionSource struct {
+	UnitID           string `json:"unitId"`
+	ShotID           string `json:"shotId"`
+	ShotRevisionID   string `json:"shotRevisionId"`
+	ArtifactID       string `json:"artifactId"`
+	ResourceID       string `json:"resourceId"`
+	ApprovalRevision int64  `json:"approvalRevision"`
+	KeepVersion      bool   `json:"keepVersion,omitempty"`
 }
 
 // Volume 缺省为 1；显式的 0 必须保留为静音。

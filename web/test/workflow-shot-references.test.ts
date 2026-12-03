@@ -5,6 +5,19 @@ import type { ProjectAsset, ProjectDetail } from "@/services/api/projects";
 import { buildShotAssetReferenceContext, ensureShotAssetMentionPrompt, resolveShotAssetMentionPrompt } from "@/pages/projects/detail/workflow-shot-references";
 
 describe("workflow shot asset references", () => {
+    test("固定历史角色版本不跟随资产最新参考图", () => {
+        const project = detail();
+        const character = project.assets.find(asset => asset.id === "asset-character")!;
+        character.primaryVersionId = "version-character-new";
+        character.character!.versionId = "version-character-new";
+        character.character!.representations[0].resourceId = "new-cover";
+        const reference = project.shotReferences.find(item => item.id === "reference-character")!;
+        reference.asset = character;
+        reference.referencedVersion = { id: "version-character", assetId: character.id, version: 1, representations: [{ id: "fixed", resourceId: "original-cover", mediaType: "image", role: "primary" }] };
+        const context = buildShotAssetReferenceContext(project, "shot-1");
+        expect(context.referenceImages[1]?.storageKey).toBe("resource:original-cover");
+        expect(context.resolvedCharacterVersions).toEqual([{ assetId: character.id, versionId: "version-character" }]);
+    });
     test("builds ordered image references for bound media and characters", () => {
         const context = buildShotAssetReferenceContext(detail(), "shot-1");
 

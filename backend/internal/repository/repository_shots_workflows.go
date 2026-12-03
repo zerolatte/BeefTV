@@ -152,6 +152,9 @@ func (r *Repository) ProjectShotRevisions(projectID string) ([]model.ShotRevisio
 func (r *Repository) ProjectShotArtifacts(projectID string) ([]model.ShotArtifact, error) {
 	var artifacts []model.ShotArtifact
 	err := r.db.Where("project_id = ?", projectID).Order("unit_id asc, shot_id asc, type asc, version asc").Find(&artifacts).Error
+	if err == nil {
+		err = r.hydrateShotApprovals(artifacts)
+	}
 	return artifacts, err
 }
 

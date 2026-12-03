@@ -45,6 +45,7 @@ type TimelineTranscriptionCreateRequest struct {
 // TimelineRenderCreateRequest is the HTTP/local-port command for a native
 // ffmpeg render task. ClientOperationID is optional.
 type TimelineRenderCreateRequest struct {
+	DeliveryID        string          `json:"-"`
 	ProjectID         string          `json:"projectId"`
 	Timeline          editing.Project `json:"timeline"`
 	Options           editing.Options `json:"options"`
@@ -70,9 +71,10 @@ type DepthCaptureCreateRequest struct {
 
 // TimelineRenderInput is the durable local-executor payload for render tasks.
 type TimelineRenderInput struct {
-	ProjectID string          `json:"projectId"`
-	Timeline  editing.Project `json:"timeline"`
-	Options   editing.Options `json:"options"`
+	DeliveryID string          `json:"deliveryId,omitempty"`
+	ProjectID  string          `json:"projectId"`
+	Timeline   editing.Project `json:"timeline"`
+	Options    editing.Options `json:"options"`
 }
 
 // TimelineTranscriptionInput is the durable local-executor payload for

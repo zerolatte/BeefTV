@@ -377,7 +377,7 @@ func TestGeneratedOutputIsIdempotentByTaskIdentity(t *testing.T) {
 	if instanceAfterRetry.Revision != instanceAfterFirst.Revision {
 		t.Fatalf("same-task retry revision = %d, want %d", instanceAfterRetry.Revision, instanceAfterFirst.Revision)
 	}
-	assetID := GeneratedEntityID("asset", task.ID)
+	assetID := GeneratedEntityID("asset", task.ID+":"+resource.ID)
 	checks := []struct {
 		table string
 		where string

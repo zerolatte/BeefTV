@@ -219,8 +219,11 @@ func TestCanvasProductionMultiOutputRequiresExactSelectionAndCannotChangeReceipt
 		t.Fatal("wrong selected resource")
 	}
 	request.ResourceID = one.ID
-	if _, err := svc.RegisterCanvasProductionTask("user-1", project.ID, row.ID, request); err == nil {
-		t.Fatal("retry replaced originally associated resource")
+	if _, err := svc.RegisterCanvasProductionTask("user-1", project.ID, row.ID, request); err != nil {
+		t.Fatal(err)
 	}
-	assertWorkflowOutputCounts(t, db, task.ID, 1)
+	var count int64
+	if err := db.Model(&model.ShotArtifact{}).Where("task_id = ?", task.ID).Count(&count).Error; err != nil || count != 2 {
+		t.Fatalf("multi-output count=%d err=%v", count, err)
+	}
 }

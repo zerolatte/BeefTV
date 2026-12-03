@@ -49,6 +49,7 @@ func TestRegisterTaskOutputFromTaskDecryptsEncryptedInputThenRegisters(t *testin
 			"domainProjectId": project.ID,
 			"unitId":          unit.ID,
 			"shotId":          shot.ID,
+			"shotRevisionId":  shot.CurrentRevisionID,
 			"artifactType":    "video",
 			"role":            "output",
 		},

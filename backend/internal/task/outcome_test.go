@@ -23,6 +23,8 @@ func TestComputeOutcome(t *testing.T) {
 		want  Outcome
 	}{
 		{"排队", with(func(t *model.Task) { t.Status = model.TaskStatusQueued }), "", OutcomeFacts{}, want("running", "blocked", "task_running")},
+		{"本地交付失败允许恢复", model.Task{Type: model.TaskTypeTimelineRender, Status: model.TaskStatusFailed}, "", OutcomeFacts{}, want("failed", "allowed", "local_render_failed")},
+		{"本地交付取消允许恢复", model.Task{Type: model.TaskTypeTimelineRender, Status: model.TaskStatusCancelled}, "", OutcomeFacts{}, want("failed", "allowed", "local_render_failed")},
 		{"重启后过期租约仍在运行", with(func(t *model.Task) {
 			t.Status = model.TaskStatusRunning
 			past := time.Now().Add(-time.Hour)

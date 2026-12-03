@@ -220,6 +220,8 @@ func ClassifyHTTP(status int, statusText string, body string) Failure {
 		return normalizeFailure(Failure{Category: CategorySubmissionUncertain, HTTPStatus: status, ProviderCode: sanitizeProviderCode(fields.Code)})
 	}
 	failure := ClassifyText(body)
+	_, endpointMismatch := textProtocolMismatchCopy(fields, body)
+	endpointMismatch = endpointMismatch && failure.Category == CategoryInvalidParams && failure.Reason == textProtocolMismatchReason && permitsTextProtocolMismatch(status)
 	// This boundary handles provider responses, not local filesystem errors.
 	if failure.Category == CategoryLocalDiskFull || failure.Category == CategoryLocalCredential {
 		failure = Failure{Category: CategoryUnknown}
@@ -231,12 +233,12 @@ func ClassifyHTTP(status int, statusText string, body string) Failure {
 		failure.FromCode = true
 		failure.Reason, failure.Action = "", ""
 	}
-	if failure.Category != CategoryUnknown && !failure.FromCode && ((status != 0 && !trustProviderMessageStatus(status)) || (htmlBodyPattern.MatchString(strings.TrimSpace(body)) && status >= 400)) {
+	if failure.Category != CategoryUnknown && !failure.FromCode && !endpointMismatch && ((status != 0 && !trustProviderMessageStatus(status)) || (htmlBodyPattern.MatchString(strings.TrimSpace(body)) && status >= 400)) {
 		failure.Category = CategoryUnknown
 		failure.Reason = ""
 		failure.Action = ""
 	}
-	if !failure.FromCode && failure.Category == CategoryInvalidParams && status >= 400 && status != http.StatusBadRequest && status != http.StatusConflict && status != http.StatusUnprocessableEntity {
+	if !failure.FromCode && !endpointMismatch && failure.Category == CategoryInvalidParams && status >= 400 && status != http.StatusBadRequest && status != http.StatusConflict && status != http.StatusUnprocessableEntity {
 		failure.Category = CategoryUnknown
 		failure.Reason = ""
 		failure.Action = ""
@@ -505,6 +507,11 @@ func ClassifyText(raw string) Failure {
 		return normalizeFailure(Failure{Category: CategoryMalformedResponse})
 	}
 	fields := extractProviderFields(text)
+	if copy, ok := textProtocolMismatchCopy(fields, text); ok {
+		return normalizeFailure(Failure{Category: CategoryInvalidParams, Reason: copy.Reason, Action: copy.Action,
+			Structured: true, ProviderCode: sanitizeProviderCode(fields.Code), ProviderMessage: sanitizeProviderText(fields.Message),
+			RequestID: sanitizeDebugID(fields.RequestID), TaskID: sanitizeDebugID(fields.TaskID)})
+	}
 	vodText := text
 	if fields.hasStructured() || strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") {
 		vodText = fields.Message

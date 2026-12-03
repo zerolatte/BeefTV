@@ -6,13 +6,12 @@ import { Link, Navigate, useNavigate, useParams } from "react-router";
 
 import { getProjectCore, getProjectOverview, getProjectUnitWorkspace, linkCanvasUnit, listProjectUnits } from "@/services/api/projects";
 import { WorkspacePage } from "@/components/layout/workspace-page";
-import { WorkspaceErrorState, WorkspaceLoadingState } from "@/components/layout/workspace-state";
+import { WorkspaceErrorState, WorkspaceLoadingState, WorkspaceState } from "@/components/layout/workspace-state";
 import type { ProjectDetail } from "@/services/api/projects";
 
 import { WorkflowChapterNavigator } from "./detail/workflow-chapter-navigator";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
-import { createLocalCanvasProject } from "@/services/local-workspace-repository";
-import { isLocalWorkspaceMode } from "@/services/workspace-mode";
+import { isTaskOutcomeWorking } from "@/lib/task-outcome";
 
 const ProjectAssetsView = lazy(() => import("./detail/assets"));
 const ProjectCanvasesView = lazy(() => import("./detail/canvases"));
@@ -35,13 +34,13 @@ const views: Array<{ key: DetailView; label: string }> = [
 ];
 
 export default function ProjectDetailPage() {
-    const { projectId = "", view, chapterId, unitId, stage } = useParams();
+    const { projectId = "", view, chapterId, unitId, stage, editorUnitId } = useParams();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { message } = App.useApp();
     const pluginViews = usePluginSlot("project.view");
     const activePluginView = pluginViews.find((entry) => entry.payload.id === view);
-    const activeView: DetailView = unitId || view === "workflow" ? "workflow" : chapterId ? "chapters" : views.some((item) => item.key === view) ? view as DetailView : "overview";
+    const activeView: DetailView = editorUnitId ? "editor" : unitId || view === "workflow" ? "workflow" : chapterId ? "chapters" : views.some((item) => item.key === view) ? view as DetailView : "overview";
     const coreQuery = useQuery({
         queryKey: ["project", projectId, "core"],
         queryFn: () => getProjectCore(projectId),
@@ -51,14 +50,14 @@ export default function ProjectDetailPage() {
     const unitsQuery = useQuery({ queryKey: ["project", projectId, "units"], queryFn: () => listProjectUnits(projectId), enabled: Boolean(projectId) });
     const units = unitsQuery.data?.units || [];
     const firstUnitId = units.slice().sort((left, right) => left.position - right.position)[0]?.id || "";
-    const requestedUnitId = chapterId || unitId || "";
+    const requestedUnitId = chapterId || unitId || editorUnitId || "";
     const activeUnitId = units.some((unit) => unit.id === requestedUnitId) ? requestedUnitId : firstUnitId;
     const overviewQuery = useQuery({ queryKey: ["project", projectId, "overview"], queryFn: () => getProjectOverview(projectId), enabled: Boolean(projectId) && activeView === "overview" });
     const workspaceQuery = useQuery({
         queryKey: ["project", projectId, "unit-workspace", activeUnitId],
         queryFn: () => getProjectUnitWorkspace(projectId, activeUnitId),
-        enabled: Boolean(projectId && activeUnitId) && (activeView === "chapters" || activeView === "workflow"),
-        refetchInterval: (query) => (query.state.data?.tasks || []).some((task) => task.clientContext?.shotId && (task.status === "queued" || task.status === "running")) ? 2_000 : false,
+        enabled: Boolean(projectId && activeUnitId) && (activeView === "chapters" || activeView === "workflow" || activeView === "editor"),
+        refetchInterval: (query) => (query.state.data?.tasks || []).some((task) => task.clientContext?.shotId && isTaskOutcomeWorking(task.outcome)) ? 2_000 : false,
     });
     const project = coreQuery.data?.project;
     const workspace = workspaceQuery.data;
@@ -82,8 +81,8 @@ export default function ProjectDetailPage() {
     const createCanvas = async () => {
         if (detail?.project.status === "archived") { message.warning("项目已归档，请先在项目设置中恢复"); return; }
         const activeChapterId = chapterId || sessionStorage.getItem(`project-active-chapter:${projectId}`) || "";
-        const unit = activeView === "chapters"
-            ? detail?.units.find((item) => item.id === activeChapterId) || detail?.units.slice().sort((left, right) => left.position - right.position)[0]
+        const unit = ["chapters", "workflow", "editor"].includes(activeView)
+            ? detail?.units.find((item) => item.id === (activeUnitId || activeChapterId)) || detail?.units.slice().sort((left, right) => left.position - right.position)[0]
             : undefined;
         const shots = unit ? detail?.shots.filter((shot) => shot.unitId === unit.id) || [] : [];
         try {
@@ -91,20 +90,9 @@ export default function ProjectDetailPage() {
                 import("@/services/local-workspace-sync"),
                 unit && shots.length ? import("@/lib/canvas/project-chapter-storyboard") : Promise.resolve(null),
             ]);
-            const seed = unit && shots.length ? storyboard?.upsertProjectChapterStoryboard([], [], { unit, shots }) : undefined;
+            const seed = unit && shots.length ? storyboard?.upsertProjectChapterStoryboard([], [], { unit, shots, revisions: detail?.shotRevisions }) : undefined;
             const initialContent = seed ? { nodes: seed.nodes, connections: seed.connections } : undefined;
             const title = unit ? `${unit.title} · ${shots.length ? "分镜画布" : "画布"}` : `${detail?.project.name || "项目"} · 新画布`;
-            // 本地 BeefTV 项目库不建立云端项目关联；章节/项目 API 仍可供
-            // 显式 hosted build 使用，但默认创建路径只写入本地画布存储。
-            // Use the central workspace capability boundary so a local
-            // session remains local even when the build also supports hosted
-            // mode or is still finishing session hydration.
-            if (isLocalWorkspaceMode()) {
-                const { id } = await createLocalCanvasProject(title, projectId, initialContent);
-                message.success(unit && shots.length ? `已创建本地章节画布并导入 ${shots.length} 个分镜` : "本地画布已创建");
-                navigate(`/canvas/${id}`);
-                return;
-            }
             const { id, syncError } = await createCanvasProjectWithRemoteSync(title, projectId, initialContent);
             if (syncError) {
                 message.warning(syncError instanceof Error ? `画布已保存在本地，项目关联稍后重试：${syncError.message}` : "画布已保存在本地，项目关联稍后重试");
@@ -131,7 +119,7 @@ export default function ProjectDetailPage() {
     const workflowHref = detail ? projectWorkflowHref(detail.units, projectId, unitId, stage) : `/projects/${projectId}/workflow`;
     if (coreQuery.isLoading || unitsQuery.isLoading) return <WorkspacePage><WorkspaceLoadingState label="正在打开项目工作台" detail="读取项目与章节索引" /></WorkspacePage>;
     if (coreQuery.isError || unitsQuery.isError || !detail) return <WorkspacePage><WorkspaceErrorState title="项目不可用" description="项目不存在、已被删除，或当前账号没有访问权限。" actionLabel="返回项目中心" onRetry={() => navigate("/projects")} /></WorkspacePage>;
-    if (!chapterId && !unitId && (!view || (!views.some((item) => item.key === view) && !activePluginView))) return <Navigate to={`/projects/${projectId}/overview`} replace />;
+    if (!chapterId && !unitId && !editorUnitId && (!view || (!views.some((item) => item.key === view) && !activePluginView))) return <Navigate to={`/projects/${projectId}/overview`} replace />;
     if (chapterId && !units.some((unit) => unit.id === chapterId)) return <Navigate to={firstUnitId ? `/projects/${projectId}/chapters/${firstUnitId}` : `/projects/${projectId}/chapters`} replace />;
     if (unitId && !units.some((unit) => unit.id === unitId)) return <Navigate to={firstUnitId ? `/projects/${projectId}/workflow/${firstUnitId}/${stage || "video"}` : `/projects/${projectId}/workflow`} replace />;
     if (!activePluginView && activeView === "workflow" && !unitId && detail.units.length) return <Navigate to={`/projects/${projectId}/workflow/${detail.units.slice().sort((left, right) => left.position - right.position)[0].id}/video`} replace />;
@@ -161,7 +149,7 @@ export default function ProjectDetailPage() {
                                 {!ActivePluginViewComp && activeView === "canvases" ? <ProjectCanvasesView detail={detail} refreshProject={refreshProject} onCreateCanvas={createCanvas} /> : null}
                                 {!ActivePluginViewComp && activeView === "assets" ? <ProjectAssetsView detail={detail} refreshProject={refreshProject} onCreateCanvas={createCanvas} /> : null}
                                 {!ActivePluginViewComp && activeView === "settings" ? <ProjectSettingsView detail={detail} refreshProject={refreshProject} onCreateCanvas={createCanvas} /> : null}
-                                {!ActivePluginViewComp && activeView === "editor" ? <ProjectEditorView detail={detail} /> : null}
+                                {!ActivePluginViewComp && activeView === "editor" ? !activeUnitId ? <WorkspaceState title="先创建章节，再开始剪辑" description="每一集独立保存剪辑，确认镜头视频定稿后即可组装初剪。" action={<Link to={`/projects/${projectId}/chapters`}>前往创建章节</Link>} /> : workspaceQuery.isLoading ? <WorkspaceLoadingState label="正在读取本集剪辑" /> : workspaceQuery.isError ? <WorkspaceErrorState title="本集读取失败" description="未创建空剪辑，请重试。" onRetry={() => void workspaceQuery.refetch()} /> : <ProjectEditorView key={activeUnitId} detail={detail} unitId={activeUnitId} /> : null}
                             </div>
                         </Suspense>
                     </div>

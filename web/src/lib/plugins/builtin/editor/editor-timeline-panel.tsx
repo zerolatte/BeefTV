@@ -18,7 +18,8 @@ import {
 } from "@/lib/timeline/timeline-view";
 import { getAudioTracks, getSubtitleTracks, getVisualTracks } from "@/lib/timeline/timeline-tracks";
 import { TRACK_KIND_BASE_LABELS } from "@/lib/timeline/editor-commands";
-import { computeSnap } from "@/lib/timeline/timeline-snap";
+import { createTimelineGestureCommand } from "@/lib/timeline/timeline-gesture";
+import { quantizeTimelineMs } from "@/lib/timeline/timeline-time";
 import type { TimelineClip, TimelineProject, TimelineTrack, TimelineTrackKind } from "@/types/timeline";
 
 const MIN_VISUAL_END_MS = 1_000;
@@ -120,7 +121,7 @@ export function EditorTimelinePanel() {
         selectClip(null);
     };
     const handleScrub = (ms: number) => {
-        setTransportMs(Math.max(0, Math.min(visualEndMs, Math.round(ms))));
+        setTransportMs(Math.max(0, Math.min(visualEndMs, quantizeTimelineMs(ms))));
     };
     const handleFitWidth = () => {
         const availViewport = Math.max(320, viewportWidth - LABEL_COLUMN_PX);
@@ -393,7 +394,7 @@ function TimelineRuler({
     const moveTo = (clientX: number) => {
         const rect = areaRef.current!.getBoundingClientRect();
         let ms = (clientX - rect.left) / pxPerMs;
-        if (snapEnabled) ms = Math.round(ms / SNAP_MS) * SNAP_MS;
+        ms = snapEnabled ? quantizeTimelineMs(ms / SNAP_MS) * SNAP_MS : quantizeTimelineMs(ms);
         onScrub(ms);
     };
     return (
@@ -625,84 +626,10 @@ function ClipItem({
     const onPointerMove = (e: React.PointerEvent) => {
         const g = gestureRef.current;
         if (!g || e.pointerId !== g.pointerId) return;
-        const deltaMs = (e.clientX - g.startClientX) / pxPerMs;
-
-        if (g.mode === "move") {
-            const candidateMs = Math.max(0, g.originStartMs + deltaMs);
-            // 移动吸附：候选左边缘吸附到其他片段边缘/播放头；右边缘吸附则通过“目标边缘-自身时长”换算回起始点，取偏移更小者
-            const leftSnap = computeSnap({
-                candidateMs,
-                playheadMs,
-                clips,
-                excludeClipId: clip.id,
-                pxPerMs,
-                thresholdPx: 8,
-                enabled: snapEnabled,
-            });
-            const rightSnap = computeSnap({
-                candidateMs: candidateMs + clip.durationMs,
-                playheadMs,
-                clips,
-                excludeClipId: clip.id,
-                pxPerMs,
-                thresholdPx: 8,
-                enabled: snapEnabled,
-            });
-            // computeSnap 未命中时返回 { snappedMs: candidateMs, targets: [] }：
-            // 只有 targets 非空才算“命中”。若某侧未命中而其距离为 0（候选值不变），
-            // 直接与另一侧命中距离比较会把真正命中的一侧丢弃（0 永远最小）。
-            const leftHit = leftSnap.targets.length > 0;
-            const rightHit = rightSnap.targets.length > 0;
-            let snappedMs = candidateMs;
-            if (leftHit && rightHit) {
-                const rightAltStartMs = rightSnap.snappedMs - clip.durationMs;
-                snappedMs =
-                    Math.abs(rightAltStartMs - candidateMs) < Math.abs(leftSnap.snappedMs - candidateMs)
-                        ? Math.max(0, rightAltStartMs)
-                        : leftSnap.snappedMs;
-            } else if (leftHit) {
-                snappedMs = leftSnap.snappedMs;
-            } else if (rightHit) {
-                snappedMs = Math.max(0, rightSnap.snappedMs - clip.durationMs);
-            }
-            onGesture({ op: "moveClip", payload: { id: clip.id, startMs: snappedMs } });
-        } else if (g.mode === "trim-end") {
-            const sourceDuration = clip.sourceDurationMs ?? 0;
-            const newRightEdge = g.originStartMs + g.originDurationMs + deltaMs;
-            const { snappedMs } = computeSnap({
-                candidateMs: newRightEdge,
-                playheadMs,
-                clips,
-                excludeClipId: clip.id,
-                pxPerMs,
-                thresholdPx: 8,
-                enabled: snapEnabled,
-            });
-            let newDurationMs = Math.max(SNAP_MS, snappedMs - g.originStartMs);
-            if (sourceDuration > 0) newDurationMs = Math.min(newDurationMs, sourceDuration - g.originSourceStartMs);
-            onGesture({ op: "trimClip", payload: { id: clip.id, durationMs: newDurationMs } });
-        } else {
-            // trim-start：右端保持不动，起始点前移，源起点同步前移
-            const sourceDuration = clip.sourceDurationMs ?? 0;
-            const rightEdge = g.originStartMs + g.originDurationMs;
-            const candidateMs = Math.max(0, Math.min(g.originStartMs + deltaMs, rightEdge - SNAP_MS));
-            const { snappedMs } = computeSnap({
-                candidateMs,
-                playheadMs,
-                clips,
-                excludeClipId: clip.id,
-                pxPerMs,
-                thresholdPx: 8,
-                enabled: snapEnabled,
-            });
-            const newStartMs = Math.max(0, Math.min(snappedMs, rightEdge - SNAP_MS));
-            let newSourceStartMs = g.originSourceStartMs + (newStartMs - g.originStartMs);
-            if (sourceDuration > 0) newSourceStartMs = Math.min(newSourceStartMs, sourceDuration - SNAP_MS);
-            onGesture({
-                op: "trimClip",
-                payload: { id: clip.id, startMs: newStartMs, durationMs: rightEdge - newStartMs, sourceStartMs: Math.max(0, newSourceStartMs) },
-            });
-        }
+        onGesture(createTimelineGestureCommand({
+            clip, origin: g, deltaMs: (e.clientX - g.startClientX) / pxPerMs,
+            pxPerMs, playheadMs, clips, snapEnabled, minDurationMs: SNAP_MS,
+        }));
     };
 
     const endGesture = (e: React.PointerEvent) => {
@@ -721,7 +648,7 @@ function ClipItem({
     const isAudio = clip.kind === "audio";
     const left = clip.startMs * pxPerMs;
     const width = clip.durationMs * pxPerMs;
-    const label = clip.text || clip.nodeId || clip.id;
+    const label = clip.text || clip.title || clip.directMedia?.title || clip.nodeId || clip.id;
     const playheadInside = playheadMs >= clip.startMs && playheadMs <= clip.startMs + clip.durationMs;
 
     const razorSplitAt = (e: React.PointerEvent) => {
@@ -738,9 +665,9 @@ function ClipItem({
                 selected
                     ? "border-[var(--director-accent)] ring-1 ring-[var(--director-accent)]/60 bg-[var(--director-accent)]/25 text-[var(--director-dock-fg-strong)]"
                     : isSubtitle
-                      ? "border-[var(--director-warning)]/40 bg-[var(--director-warning)]/15 text-[var(--director-warning)]"
+                      ? "border-[var(--director-warning)]/40 bg-[var(--director-warning)]/15 text-[var(--director-dock-fg-strong)]"
                       : isAudio
-                        ? "border-[var(--director-success)]/40 bg-[var(--director-success)]/15 text-[var(--director-success)]"
+                        ? "border-[var(--director-success)]/40 bg-[var(--director-success)]/15 text-[var(--director-dock-fg-strong)]"
                         : "border-[var(--director-sequencer-border)] bg-[var(--director-dock-active-surface)] text-[var(--director-dock-fg-strong)]"
             }`}
             style={{ left, width, touchAction: "none" }}

@@ -179,21 +179,6 @@ func (s *Service) BindCharacterTurnaround(userID, projectID, assetID, taskID, re
 	return err
 }
 
-func (s *Service) CharacterTurnaroundBound(taskID string) (bool, error) {
-	representations, err := s.repo.AssetRepresentationsForTask(taskID)
-	if err != nil {
-		return false, err
-	}
-	roles := make(map[string]bool, len(representations))
-	for _, representation := range representations {
-		roles[representation.Role] = true
-	}
-	if len(representations) > 0 && (!roles["turnaround_sheet"] || !roles["primary"]) {
-		return false, fmt.Errorf("三视图任务 %s 的角色表现绑定不完整", taskID)
-	}
-	return roles["turnaround_sheet"] && roles["primary"], nil
-}
-
 func (s *Service) BindProjectCharacterVoice(userID string, projectID string, assetID string, req BindCharacterVoiceRequest) (CharacterDetail, error) {
 	if _, err := s.Active(userID, projectID); err != nil {
 		return CharacterDetail{}, err

@@ -48,9 +48,10 @@ function toolItem(slug: NavigationToolSlug, to: string): WorkspaceNavItem {
 
 function buildNav(features: FeatureAvailability): { groups: WorkspaceNavGroup[]; footer: WorkspaceNavItem[] } {
     if (isPlatformWorkspaceMode()) return { groups: [{ items: [
-        { id: "new", title: "新建项目", icon: Plus, to: "/canvas?mode=new" },
+        { id: "new", title: "新建画布", icon: Plus, to: "/canvas?mode=new" },
         { id: "home", title: "首页", icon: Home, to: "/" },
-        { ...toolItem("canvas", "/project"), title: "项目" },
+        { id: "production", title: "制片项目", icon: Home, to: "/projects" },
+                { ...toolItem("canvas", "/canvas"), title: "自由画布" },
         { ...toolItem("assets", "/assets"), title: "资产" },
         { id: "credits", title: "我的积分", icon: Coins, to: "/credits" },
         ...(useUserStore.getState().user?.role === "admin" ? [{ id: "admin", title: "平台管理", icon: ShieldCheck, to: "/admin" }] : []),
@@ -58,13 +59,14 @@ function buildNav(features: FeatureAvailability): { groups: WorkspaceNavGroup[];
     const groups: WorkspaceNavGroup[] = [
         {
             items: [
-                { id: "new", title: "新建项目", icon: Plus, to: "/canvas?mode=new" },
+                { id: "new", title: "新建画布", icon: Plus, to: "/canvas?mode=new" },
             ],
         },
         {
             items: [
                 { id: "home", title: "首页", icon: Home, to: "/" },
-                { ...toolItem("canvas", "/project"), title: "项目" },
+                { id: "production", title: "制片项目", icon: Home, to: "/projects" },
+                { ...toolItem("canvas", "/canvas"), title: "自由画布" },
                 { ...toolItem("assets", "/assets"), title: "资产" },
                 { ...toolItem("skills", "/skills"), title: "技能" },
                 ...(features.pluginCenterEnabled ? [{ ...toolItem("plugins", "/plugins"), title: "插件" }] : []),

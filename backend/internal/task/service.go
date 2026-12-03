@@ -41,7 +41,14 @@ func (s *Service) TasksWithOptions(userID string, options ListOptions) ([]Summar
 }
 
 func (s *Service) CreateTask(userID string, request CreateRequest) (*model.Task, error) {
-	return s.admit(userID, request)
+	result, err := s.admit(userID, request)
+	if s.deps.Production != nil {
+		operation, _ := ClientOperationID(request.Input)
+		if recordErr := s.deps.Production.RecordProductionAdmission(userID, operation, err); recordErr != nil {
+			return nil, kernel.WrapAppError(kernel.CodeInternal, "回执保存失败，请查询原操作受理状态后继续", recordErr)
+		}
+	}
+	return result, err
 }
 
 func (s *Service) newID() string {

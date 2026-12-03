@@ -4,6 +4,7 @@
 // 插件可经宿主 API register 自定义 op，与内建命令共用同一注册表与校验纪律。
 
 import type { SrtEntry, TimelineClip, TimelineProject, TimelineTrack, TimelineTrackKind } from "@/types/timeline";
+import { quantizeTimelineMs } from "./timeline-time";
 
 export type EditCommand = { op: string; payload: unknown };
 export type CommandHandler = (state: TimelineProject, payload: unknown) => TimelineProject;
@@ -72,6 +73,14 @@ function fail(op: string, message: string): never {
     throw new Error(`edit command "${op}" rejected: ${message}`);
 }
 
+function commandTimeMs(op: string, field: string, value: number, positive = false): number {
+    const result = quantizeTimelineMs(value);
+    if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || !Number.isSafeInteger(result) || (positive && result <= 0)) {
+        fail(op, `${field} must be a ${positive ? "positive" : "non-negative"} finite number in integer milliseconds`);
+    }
+    return result;
+}
+
 function assertClipShape(op: string, clip: unknown): asserts clip is TimelineClip {
     if (typeof clip !== "object" || clip === null) fail(op, "clip must be an object");
     const c = clip as TimelineClip;
@@ -118,10 +127,10 @@ function handleAddClip(state: TimelineProject, payload: unknown): TimelineProjec
 
 function handleMoveClip(state: TimelineProject, payload: unknown): TimelineProject {
     const { id, startMs, trackId } = payload as MoveClipPayload;
-    if (typeof startMs !== "number" || !Number.isFinite(startMs) || startMs < 0) fail("moveClip", "startMs must be a non-negative finite number");
+    const nextStartMs = commandTimeMs("moveClip", "startMs", startMs);
     const clip = findClipOrThrow("moveClip", state, id);
     if (trackId !== undefined) findTrackOrThrow("moveClip", state, trackId);
-    const moved = { ...clip, startMs, ...(trackId !== undefined ? { trackId } : {}) };
+    const moved = { ...clip, startMs: nextStartMs, ...(trackId !== undefined ? { trackId } : {}) };
     return withClips(state, state.clips.map((c) => (c.id === id ? moved : c)));
 }
 
@@ -129,13 +138,9 @@ function handleTrimClip(state: TimelineProject, payload: unknown): TimelineProje
     const { id, startMs, durationMs, sourceStartMs } = payload as TrimClipPayload;
     const clip = findClipOrThrow("trimClip", state, id);
 
-    const nextStartMs = startMs ?? clip.startMs;
-    const nextDurationMs = durationMs ?? clip.durationMs;
-    const nextSourceStartMs = sourceStartMs ?? clip.sourceStartMs ?? 0;
-
-    if (!Number.isFinite(nextStartMs) || nextStartMs < 0) fail("trimClip", "startMs must be a non-negative finite number");
-    if (!Number.isFinite(nextDurationMs) || nextDurationMs <= 0) fail("trimClip", "durationMs must be a positive finite number");
-    if (!Number.isFinite(nextSourceStartMs) || nextSourceStartMs < 0) fail("trimClip", "sourceStartMs must be a non-negative finite number");
+    const nextStartMs = commandTimeMs("trimClip", "startMs", startMs ?? clip.startMs);
+    const nextDurationMs = commandTimeMs("trimClip", "durationMs", durationMs ?? clip.durationMs, true);
+    const nextSourceStartMs = commandTimeMs("trimClip", "sourceStartMs", sourceStartMs ?? clip.sourceStartMs ?? 0);
 
     // 源时长已知时限制裁剪上限（UI 与命令层同一条规则，防止导出越界）。
     const sourceDuration = clip.sourceDurationMs ?? 0;
@@ -154,8 +159,8 @@ function handleTrimClip(state: TimelineProject, payload: unknown): TimelineProje
 }
 
 function handleSplitClip(state: TimelineProject, payload: unknown): TimelineProject {
-    const { id, splitAtMs } = payload as SplitClipPayload;
-    if (typeof splitAtMs !== "number" || !Number.isFinite(splitAtMs)) fail("splitClip", "splitAtMs must be a finite number");
+    const { id, splitAtMs: requestedSplitAtMs } = payload as SplitClipPayload;
+    const splitAtMs = commandTimeMs("splitClip", "splitAtMs", requestedSplitAtMs);
     const clip = findClipOrThrow("splitClip", state, id);
 
     const clipEnd = clip.startMs + clip.durationMs;

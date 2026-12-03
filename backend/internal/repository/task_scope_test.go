@@ -44,6 +44,7 @@ func newTaskScopeRepoAt(t *testing.T, path string) (*Repository, *gorm.DB, strin
 		&model.Shot{},
 		&model.ShotRevision{},
 		&model.ShotArtifact{},
+		&model.ShotApproval{}, &model.UnitTimeline{}, &model.ProductionResourceReference{}, &model.ProjectDelivery{},
 		&model.ShotAssetReference{},
 		&model.WorkflowInstance{},
 		&model.WorkflowStepInstance{},

@@ -279,6 +279,8 @@ function resourceIdFromTrustedLocalFileUrl(url: string) {
 // 超过该阈值（与后端单请求 multipart 上限 50MB 一致）的本地媒体走分片上传，避免大视频导入失败。
 const CHUNK_UPLOAD_THRESHOLD = 50 << 20;
 const CHUNK_UPLOAD_RETRIES = 2;
+// 媒体传输与服务端探测可能超过普通 JSON 请求时限，分片、合并和直传保持一致。
+const RESOURCE_UPLOAD_TIMEOUT_MS = 120_000;
 
 export async function uploadResourceFile(
     file: Blob,
@@ -356,6 +358,7 @@ async function runChunkedUpload(file: Blob, name: string, kind: "image" | "video
         const blob = file.slice(start, end);
         // raw 二进制直传，与后端按裸 body 逐片落盘对齐（勿设手动 Content-Type，让 axios 处理）。
         await http.put<{ index: number }>(`/resources/uploads/${encodeURIComponent(session.uploadId)}/chunks/${index}`, blob, {
+            timeout: RESOURCE_UPLOAD_TIMEOUT_MS,
             headers: { "Content-Type": "application/octet-stream" },
             onUploadProgress: onProgress ? ({ loaded }) => onProgress(uploaded + Math.min(loaded, blob.size), file.size) : undefined,
         });
@@ -405,7 +408,7 @@ export async function importResourceFromUrl(url: string, kind: "image" | "video"
 
 function uploadConfig(idempotencyKey?: string): HttpRequestConfig {
     const value = idempotencyKey?.trim();
-    return value ? { headers: { "X-Idempotency-Key": value } } : {};
+    return { timeout: RESOURCE_UPLOAD_TIMEOUT_MS, ...(value ? { headers: { "X-Idempotency-Key": value } } : {}) };
 }
 
 function lookupAbortError(signal?: { aborted?: boolean }) {

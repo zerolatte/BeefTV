@@ -691,7 +691,7 @@ func openFileProjectService(t *testing.T, path string) (*Service, *gorm.DB) {
 		&model.Task{},
 		&model.Shot{},
 		&model.ShotRevision{},
-		&model.ShotArtifact{},
+		&model.ShotArtifact{}, &model.ShotApproval{}, &model.UnitTimeline{}, &model.ProductionResourceReference{}, &model.ProjectDelivery{}, &model.ProductionBatch{}, &model.ProductionBatchItem{},
 		&model.ShotAssetReference{},
 		&model.WorkflowTemplateVersion{},
 		&model.WorkflowInstance{},

@@ -434,6 +434,9 @@ export function taskOutcomeCopy(outcome?: TaskOutcome | null, nowMs = Date.now()
             };
         }
         case "retrievable": {
+            if (outcome.reason === "character_binding_pending") {
+                return { badge: "角色绑定待完成", reason: "三视图已保存，正在绑定到角色版本", action: "可继续取回原任务，不会重新生成", message: "三视图已保存，角色版本绑定尚未完成。可继续取回原任务，不会重新生成。" };
+            }
             let reason = "上次生成结果已保留，系统正在自动取回";
             if (outcome.reason === "image_recovery_pending") {
                 reason = "正在查询并取回上次生成的图片结果";

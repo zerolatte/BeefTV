@@ -318,6 +318,9 @@ func (r *Repository) CreateTaskWithActiveLimit(task *model.Task, limit int) erro
 		if err := enforceActiveTaskLimit(tx, task.UserID, limit); err != nil {
 			return err
 		}
+		if err := registerProductionAdmissionTx(tx, task); err != nil {
+			return err
+		}
 		if err := tx.Create(task).Error; err != nil {
 			if task.ClientOperationID != nil && isUniqueConstraint(err) {
 				var existing model.Task
@@ -354,6 +357,21 @@ func (r *Repository) retryTask(userID string, prepared *model.Task, limit int, e
 		}
 		if err := enforceActiveTaskLimit(tx, userID, limit); err != nil {
 			return err
+		}
+		var stored model.Task
+		if err := tx.First(&stored, "id = ? AND user_id = ?", prepared.ID, userID).Error; err != nil {
+			return err
+		}
+		if err := resumeProjectDeliveryForTaskTx(tx, userID, &stored, prepared); err != nil {
+			return err
+		}
+		if err := validateProductionTaskIdentityTx(tx, &stored, true); err != nil {
+			return err
+		}
+		if prepared.InputJSON != stored.InputJSON {
+			if err := validateProductionTaskIdentityTx(tx, prepared, true); err != nil {
+				return err
+			}
 		}
 		updates := map[string]any{
 			"status": model.TaskStatusQueued, "stage": "等待队列调度", "progress": 5, "error": "", "error_code": "", "failure_diagnostics": nil, "recovery_outcome": nil, "beef_usage_state": nil, "beef_billing_state": nil, "beef_reconcile_deadline": nil, "image_job_id": "", "result_json": "", "text_draft": "", "started_at": nil, "completed_at": nil,

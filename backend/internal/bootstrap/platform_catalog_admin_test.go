@@ -117,7 +117,7 @@ func TestPlatformCatalogBundlePublicationAndVariantIdentity(t *testing.T) {
 func TestPlatformCatalogBundleRollsBackEveryWriteStage(t *testing.T) {
 	f := newCatalogFixture(t)
 	valid := catalogModel("atomic-text", "text", "chat-completion", catalogVariant(nil, catalogAmount(3)))
-	request := platformadmin.ChannelRequest{ChannelRequest: modelcatalog.ChannelRequest{Name: "事务验收", BaseURL: "https://catalog.example.invalid", APIKey: "catalog-synthetic-key"}, InitialModels: []platformadmin.ModelRequest{valid}}
+	request := platformadmin.ChannelRequest{ChannelRequest: modelcatalog.ChannelRequest{Name: "事务验收", BaseURL: "http://127.0.0.1:9", APIKey: "catalog-synthetic-key"}, InitialModels: []platformadmin.ModelRequest{valid}}
 	before := catalogRows(t, f.runtime)
 	invalid := valid
 	invalid.ModelKey = "invalid-second"

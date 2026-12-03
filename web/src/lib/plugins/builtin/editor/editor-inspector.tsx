@@ -40,7 +40,7 @@ export function EditorInspector() {
                         onChange={(value) => dispatch({ op: "setClipProperty", payload: { id: clip.id, patch: { text: value } } })}
                     />
                 )}
-                {clip.kind === "audio" && (
+                {(clip.kind === "audio" || clip.kind === "video") && (
                     <PropertyField
                         label="音量"
                         type="range"
@@ -170,6 +170,7 @@ function PropertyField({
             {type === "range" ? (
                 <input
                     type="range"
+                    aria-label={label}
                     min={min}
                     max={max}
                     step={step}
@@ -183,6 +184,7 @@ function PropertyField({
             ) : (
                 <input
                     type="text"
+                    aria-label={label}
                     value={localValue}
                     onChange={(e) => setLocalValue(e.target.value)}
                     onBlur={() => {

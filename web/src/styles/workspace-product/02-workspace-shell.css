@@ -268,7 +268,7 @@
 .app-product-workspace .skill-library-grid {
     gap: 20px 16px;
 }
-.app-product-workspace .project-library-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 24px 16px; }
+.app-product-workspace .project-library-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, max(248px, calc((100% - 64px) / 5))), 1fr)); gap: 24px 16px; }
 
 .app-product-workspace .product-collection-card,
 .app-product-workspace .library-card,

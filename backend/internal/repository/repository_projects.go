@@ -41,7 +41,7 @@ func (r *Repository) ProjectForUser(userID string, id string) (*model.Project, e
 }
 
 func (r *Repository) CreateProject(project *model.Project) error {
-	return r.db.Create(project).Error
+	return projectWriteError(r.db.Create(project).Error)
 }
 
 func (r *Repository) ProjectFolders(userID string) ([]model.ProjectFolder, error) {
@@ -73,7 +73,7 @@ func (r *Repository) CloneProject(userID, sourceID string, clone *model.Project)
 			return err
 		}
 		if err := tx.Create(clone).Error; err != nil {
-			return err
+			return projectWriteError(err)
 		}
 		idMap := make(map[string]string, len(units))
 		for _, unit := range units {
@@ -97,17 +97,20 @@ func (r *Repository) CloneProject(userID, sourceID string, clone *model.Project)
 }
 
 func (r *Repository) UpdateProject(project *model.Project) error {
-	return r.db.Model(&model.Project{}).Where("id = ? AND user_id = ?", project.ID, project.UserID).Updates(map[string]any{
+	return projectWriteError(r.db.Model(&model.Project{}).Where("id = ? AND user_id = ?", project.ID, project.UserID).Updates(map[string]any{
 		"name": project.Name, "type": project.Type, "aspect_ratio": project.AspectRatio, "source_type": project.SourceType,
 		"description": project.Description, "cover_resource_id": project.CoverResourceID,
 		"style_preset_id": project.StylePresetID, "style_profile_json": project.StyleProfileJSON,
 		"default_image_model": project.DefaultImageModel, "default_video_model": project.DefaultVideoModel,
 		"status": project.Status, "revision": project.Revision, "updated_at": project.UpdatedAt,
-	}).Error
+	}).Error)
 }
 
 func (r *Repository) DeleteProject(userID string, id string, canvasUpdates []model.CanvasProject) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := guardProductionShotsTx(tx, id, "", ""); err != nil {
+			return err
+		}
 		var canvasIDs []string
 		if err := tx.Model(&model.CanvasProject{}).
 			Where("user_id = ? AND project_id = ?", userID, id).
@@ -285,6 +288,9 @@ func (r *Repository) UpdateProjectUnit(unit *model.ProjectUnit, invalidateWorkfl
 
 func (r *Repository) DeleteProjectUnit(projectID string, id string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := guardProductionShotsTx(tx, projectID, id, ""); err != nil {
+			return err
+		}
 		if err := requireUnarchivedProjectTx(tx, projectID); err != nil {
 			return err
 		}

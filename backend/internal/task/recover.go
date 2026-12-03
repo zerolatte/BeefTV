@@ -66,6 +66,9 @@ func (s *Service) RecoverTask(ctx context.Context, userID, id string) (*model.Ta
 		return presentTask(s.deps.Present, *task)
 	case model.TaskStatusSucceeded:
 		recovered, err := s.deps.Recovery.ResumeDelivery(ctx, userID, task.ID)
+		if mapped := mapTaskScopeError(err); mapped != nil {
+			return nil, mapped
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -75,6 +78,9 @@ func (s *Service) RecoverTask(ctx context.Context, userID, id string) (*model.Ta
 		return presentTask(s.deps.Present, *recovered)
 	case model.TaskStatusFailed:
 		if err := s.deps.Recovery.ResetBackoff(userID, task.ID); err != nil {
+			if mapped := mapTaskScopeError(err); mapped != nil {
+				return nil, mapped
+			}
 			return nil, err
 		}
 		var recovered *model.Task
@@ -85,6 +91,9 @@ func (s *Service) RecoverTask(ctx context.Context, userID, id string) (*model.Ta
 			recovered, err = s.deps.Recovery.RecoverVideoOrUpscale(ctx, userID, task.ID)
 		default:
 			return nil, kernel.BadAuthRequest(RecoverUnsupportedTypeText)
+		}
+		if mapped := mapTaskScopeError(err); mapped != nil {
+			return nil, mapped
 		}
 		if err != nil {
 			return nil, err

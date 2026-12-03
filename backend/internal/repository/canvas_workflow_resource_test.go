@@ -11,7 +11,7 @@ func TestCanvasWorkflowPinsAreCheckedAtDeletionCommit(t *testing.T) {
 	for _, operation := range []string{"asset", "detached"} {
 		t.Run(operation, func(t *testing.T) {
 			repo, db := newAdmissionRepo(t)
-			if err := db.AutoMigrate(&model.CanvasWorkflowResource{}, &model.ProjectAssetLink{}, &model.ProjectAssetCandidate{}, &model.ShotAssetReference{}, &model.AssetVersion{}); err != nil {
+			if err := db.AutoMigrate(&model.ProductionResourceReference{}, &model.CanvasWorkflowResource{}, &model.ProjectAssetLink{}, &model.ProjectAssetCandidate{}, &model.ShotAssetReference{}, &model.AssetVersion{}); err != nil {
 				t.Fatal(err)
 			}
 			resource := seedReadyResource(t, db, "workflow-input", "owner")

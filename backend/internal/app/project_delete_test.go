@@ -38,6 +38,7 @@ func newProjectDeleteTestService(t *testing.T) (*Service, *gorm.DB) {
 		&model.WorkflowStepInstance{},
 		&model.WorkflowStepTask{},
 		&model.ProductionTaskLink{},
+		&model.ShotApproval{}, &model.ProductionResourceReference{}, &model.UnitTimeline{}, &model.ProjectDelivery{},
 	); err != nil {
 		t.Fatal(err)
 	}
@@ -62,10 +63,8 @@ func TestDeleteProjectUnlinksCanvasAndKeepsIndependentRecords(t *testing.T) {
 		&model.ProjectAssetCandidate{ID: "candidate-1", ProjectID: project.ID, UnitID: "unit-1", Name: "角色", Status: "pending_confirmation"},
 		&model.Shot{ID: "shot-1", ProjectID: project.ID, UnitID: "unit-1", CurrentRevisionID: "revision-1", Title: "镜头一"},
 		&model.ShotRevision{ID: "revision-1", ShotID: "shot-1", Version: 1, PlotDescription: "角色入场"},
-		&model.ShotArtifact{ID: "artifact-1", ProjectID: project.ID, UnitID: "unit-1", ShotID: "shot-1", RevisionID: "revision-1", Type: "storyboard", Version: 1, Status: "ready"},
 		&task,
 		&canvasTask,
-		&model.ProductionTaskLink{ID: "production-link-1", TaskID: task.ID, ProjectID: project.ID, UnitID: "unit-1", ShotID: "shot-1"},
 	}
 	for _, item := range seed {
 		if err := db.Create(item).Error; err != nil {

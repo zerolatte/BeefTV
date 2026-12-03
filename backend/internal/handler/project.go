@@ -20,6 +20,7 @@ type projectReads interface {
 
 // RegisterProjectRoutes serves short-drama projects from the project domain.
 func RegisterProjectRoutes(r *gin.RouterGroup, owners workspaceOwners, projects *localproject.Service, reads projectReads) {
+	registerProjectProductionRoutes(r, owners, projects, reads)
 	r.GET("/project-folders", func(c *gin.Context) {
 		user, err := currentUser(c, owners)
 		if err != nil {

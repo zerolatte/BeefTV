@@ -7,6 +7,7 @@ import { Clapperboard, Expand, Film, Grid3X3, Image as ImageIcon, ListTree, Merg
 
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
 import { StoryboardAssetsCell } from "@/components/canvas/storyboard-assets-cell";
+import { ProductionProjectionActions } from "./production-projection-actions";
 import { ModelPicker } from "@/components/model-picker";
 import { hasConnectedStoryboardSourceText } from "@/lib/canvas/canvas-project-domain";
 import { buildGenerationConfig } from "@/lib/canvas/canvas-project-generation";
@@ -72,7 +73,7 @@ export function CanvasScriptNodeContent({
     onConnectStart,
     onScrollTopChange,
     selectedCanvasNodeIds,
-    readOnly = false,
+    readOnly: inputReadOnly = false,
     workspaceMode = "professional",
 }: {
     node: CanvasNodeData;
@@ -107,6 +108,8 @@ export function CanvasScriptNodeContent({
     readOnly?: boolean;
     workspaceMode?: CanvasWorkspaceMode;
 }) {
+    const productionProjection = Boolean(node?.metadata?.chapterId && node.metadata.storyboard?.rows.some(row => row.id.startsWith("project-shot:")));
+    const readOnly = inputReadOnly || productionProjection;
     const theme = canvasThemes[useActiveTheme()];
     const effectiveConfig = useEffectiveConfig();
     const generationConfig = buildGenerationConfig(effectiveConfig, node, "text");
@@ -159,9 +162,9 @@ export function CanvasScriptNodeContent({
     useEffect(() => {
         if (typeof node.metadata?.composerContent === "string") setPrompt(node.metadata.composerContent);
     }, [node.metadata?.composerContent]);
-    const openScriptFilePicker = () => scriptFileInputRef.current?.click();
+    const openScriptFilePicker = () => { if (!readOnly) scriptFileInputRef.current?.click(); };
     const handleScriptFileChange = async (file?: File | null) => {
-        if (!file) return;
+        if (!file || readOnly) return;
         try {
             const result = await extractScriptDocumentText(file);
             setPrompt(result.content);
@@ -177,7 +180,7 @@ export function CanvasScriptNodeContent({
     const canMerge = pipeline.successfulVideoNodeIds.length >= 2 && pipeline.final.success === 0;
     const allRowIds = pipeline.rows.map((item) => item.row.id);
     const moreMenuItems: MenuProps["items"] = [
-        { key: "import-script-doc", icon: <Upload className="size-3.5" />, label: "导入剧本文件 (.docx/.txt/.md)", onClick: openScriptFilePicker },
+        { key: "import-script-doc", icon: <Upload className="size-3.5" />, label: "导入剧本文件 (.docx/.txt/.md)", disabled: readOnly, onClick: openScriptFilePicker },
         { type: "divider" },
         { key: "generate-images", icon: <ImageIcon className="size-3.5" />, label: "生成未完成分镜图", disabled: pipelineDisabled || pipeline.images.incomplete === 0, onClick: () => onGenerateImages(allRowIds) },
         { key: "generate-videos", icon: <Video className="size-3.5" />, label: "生成未完成视频", disabled: pipelineDisabled || pipeline.videos.incomplete === 0, onClick: () => onGenerateVideos(allRowIds) },
@@ -219,7 +222,7 @@ export function CanvasScriptNodeContent({
         () => hasConnectedStoryboardSourceText(mentionReferences, nodes),
         [mentionReferences, nodes],
     );
-    const canSubmitPrompt = Boolean(prompt.trim() || hasConnectedSourceText) && node.metadata?.status !== "loading";
+    const canSubmitPrompt = !readOnly && Boolean(prompt.trim() || hasConnectedSourceText) && node.metadata?.status !== "loading";
     const submitPrompt = () => {
         if (canSubmitPrompt) onGenerateScript(prompt.trim());
     };
@@ -236,6 +239,7 @@ export function CanvasScriptNodeContent({
 
     return (
         <div className="relative flex h-full w-full flex-col overflow-visible" style={{ color: theme.node.text }} onDoubleClick={(event) => event.stopPropagation()}>
+            {productionProjection && <ProductionProjectionActions nodeId={node.id} unitId={node.metadata!.chapterId!} />}
             <div className="relative flex h-10 shrink-0 items-center gap-2 rounded-t-[17px] border-b px-4" style={{ borderColor: theme.node.stroke, background: theme.node.panel }}>
                 <Clapperboard className="size-4" />
                 <span className="min-w-0 flex-1 truncate text-sm font-semibold" title={node.title || "分镜脚本"}>
@@ -263,6 +267,7 @@ export function CanvasScriptNodeContent({
                         onPointerDown={(event) => event.stopPropagation()}
                         onClick={(event) => { event.stopPropagation(); openScriptFilePicker(); }}
                         aria-label="导入剧本"
+                        disabled={readOnly}
                     >
                         <Upload className="size-3.5" />
                     </button>
@@ -348,7 +353,7 @@ export function CanvasScriptNodeContent({
                                     <span className="text-sm">{row.shotNumber}</span>
                                     <Dropdown
                                         trigger={["click"]}
-                                        menu={{ items: [{ key: "delete", label: "删除镜头", icon: <Trash2 className="size-3.5" />, danger: true, disabled: rows.length <= 1, onClick: () => onRemoveRow(row.id) }] }}
+                                        menu={{ items: [{ key: "delete", label: "删除镜头", icon: <Trash2 className="size-3.5" />, danger: true, disabled: readOnly || rows.length <= 1, onClick: () => onRemoveRow(row.id) }] }}
                                     >
                                         <button
                                             type="button"
@@ -368,9 +373,9 @@ export function CanvasScriptNodeContent({
                                     </span>
                                 ) : null}
                             </div>
-                            <CompactDurationInput value={row.durationSeconds} borderColor={theme.node.stroke} onChange={(durationSeconds) => onUpdateRow(row.id, { durationSeconds })} />
-                            <CompactInput value={row[contentColumn]} placeholder={contentColumn === "videoMotionPrompt" ? "描述视频运动、镜头和动作" : contentColumn === "imageGenerationPrompt" ? "描述首帧画面" : "描述这一镜发生的事"} onChange={(value) => onUpdateRow(row.id, { [contentColumn]: value })} borderColor={theme.node.stroke} />
-                            <CompactInput value={row.dialogue} placeholder="台词或旁白" onChange={(value) => onUpdateRow(row.id, { dialogue: value })} borderColor={theme.node.stroke} />
+                            <CompactDurationInput readOnly={readOnly} value={row.durationSeconds} borderColor={theme.node.stroke} onChange={(durationSeconds) => !readOnly && onUpdateRow(row.id, { durationSeconds })} />
+                            <CompactInput readOnly={readOnly} value={row[contentColumn]} placeholder={contentColumn === "videoMotionPrompt" ? "描述视频运动、镜头和动作" : contentColumn === "imageGenerationPrompt" ? "描述首帧画面" : "描述这一镜发生的事"} onChange={(value) => !readOnly && onUpdateRow(row.id, { [contentColumn]: value })} borderColor={theme.node.stroke} />
+                            <CompactInput readOnly={readOnly} value={row.dialogue} placeholder="台词或旁白" onChange={(value) => !readOnly && onUpdateRow(row.id, { dialogue: value })} borderColor={theme.node.stroke} />
                             <div className="flex h-full min-w-0 items-center px-3">
                                 <StoryboardAssetsCell
                                     bindings={row.assetBindings || []}
@@ -389,7 +394,7 @@ export function CanvasScriptNodeContent({
                         onMouseDown={(event) => event.stopPropagation()}
                         onClick={(event) => {
                             event.stopPropagation();
-                            onAddRow();
+                            if (!readOnly) onAddRow();
                         }}
                     >
                         <span className="flex flex-col items-center gap-2.5">
@@ -412,7 +417,7 @@ export function CanvasScriptNodeContent({
                     </button>
                 )}
             </div>
-            <div className="flex h-9 shrink-0 items-center justify-center border-b" style={{ borderColor: theme.node.stroke, background: theme.node.panel }}>
+            {!readOnly && <div className="flex h-9 shrink-0 items-center justify-center border-b" style={{ borderColor: theme.node.stroke, background: theme.node.panel }}>
                 <button
                     type="button"
                     className="inline-flex h-7 items-center gap-1 rounded px-2 text-xs font-medium outline-none transition hover:bg-black/5 focus-visible:ring-2 dark:hover:bg-white/10"
@@ -420,14 +425,14 @@ export function CanvasScriptNodeContent({
                     onMouseDown={(event) => event.stopPropagation()}
                     onClick={(event) => {
                         event.stopPropagation();
-                        onAddRow();
+                        if (!readOnly) onAddRow();
                     }}
                 >
                     <Plus className="size-3.5" />
                     添加行
                 </button>
-            </div>
-            <div className="relative grid shrink-0 grid-rows-[minmax(0,1fr)_28px] gap-1.5 rounded-b-[17px] p-2.5" style={{ height: composerHeight, background: theme.node.panel }}>
+            </div>}
+            {!readOnly && <div className="relative grid shrink-0 grid-rows-[minmax(0,1fr)_28px] gap-1.5 rounded-b-[17px] p-2.5" style={{ height: composerHeight, background: theme.node.panel }}>
                 <CanvasResourceMentionTextarea
                     rows={1}
                     references={mentionReferences}
@@ -512,7 +517,7 @@ export function CanvasScriptNodeContent({
                     />
                 </div>
                 <RowHandle side="left" top={composerHeight / 2} scale={scale} tone="idle" theme={theme} title="连接文本节点作为项目设定" onPointerDown={(event) => onConnectStart(event, "context", "target")} />
-            </div>
+            </div>}
             {rows.map((row, index) => {
                 const top = STORYBOARD_HEADER_HEIGHT + index * STORYBOARD_ROW_HEIGHT + STORYBOARD_ROW_HEIGHT / 2 - scrollTop;
                 if (top < STORYBOARD_HEADER_HEIGHT + 4 || top > STORYBOARD_HEADER_HEIGHT + tableHeight - 4) return null;
@@ -644,12 +649,13 @@ function batchItemTone(item?: CanvasGenerationBatchItem): CanvasNodeStatus | und
     return "loading";
 }
 
-function CompactInput({ value, placeholder, borderColor, onChange }: { value: string; placeholder: string; borderColor: string; onChange: (value: string) => void }) {
+function CompactInput({ value, placeholder, borderColor, onChange, readOnly }: { value: string; placeholder: string; borderColor: string; onChange: (value: string) => void; readOnly?: boolean }) {
     return (
         <textarea
             className="thin-scrollbar h-full w-full resize-none overflow-y-auto overflow-x-hidden whitespace-pre-wrap break-words border-r bg-transparent px-4 py-2.5 text-xs leading-5 outline-none transition placeholder:opacity-35 focus:bg-black/[0.02] dark:focus:bg-white/[0.025]"
             style={{ borderColor }}
             value={value}
+            readOnly={readOnly}
             placeholder={placeholder}
             onChange={(event) => onChange(event.target.value)}
             onMouseDown={(event) => event.stopPropagation()}
@@ -658,7 +664,7 @@ function CompactInput({ value, placeholder, borderColor, onChange }: { value: st
     );
 }
 
-function CompactDurationInput({ value, borderColor, onChange }: { value: number; borderColor: string; onChange: (value: number) => void }) {
+function CompactDurationInput({ value, borderColor, onChange, readOnly }: { value: number; borderColor: string; onChange: (value: number) => void; readOnly?: boolean }) {
     return (
         <label className="flex h-full items-center justify-center gap-1 border-r text-xs tabular-nums text-foreground/60" style={{ borderColor }}>
             <input
@@ -666,6 +672,7 @@ function CompactDurationInput({ value, borderColor, onChange }: { value: number;
                 min={1}
                 max={60}
                 value={value}
+                readOnly={readOnly}
                 className="w-9 bg-transparent text-right outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
                 aria-label="镜头时长（秒）"
                 onChange={(event) => onChange(Math.max(1, Math.min(60, Number(event.target.value) || 1)))}

@@ -11,11 +11,11 @@ import { ModelPicker } from "@/components/model-picker";
 import { createStyleProfileSnapshot, parseStyleProfile, resolveStyleExecutionPlan, serializeStyleProfile } from "@/lib/canvas/style-profile";
 import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { listProjectAssetsPage, updateProject } from "@/services/api/projects";
-import { uploadImage } from "@/services/image-storage";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { modelDisplayName, resolveModelRequestConfig, useEffectiveConfig } from "@/stores/use-config-store";
 
 import { shouldApplyProjectSettingsMutation } from "./project-settings-session";
+import { uploadProjectCover } from "./project-cover-upload";
 import type { ProjectDetailViewProps } from "./shared";
 
 export default function ProjectSettingsView(props: ProjectDetailViewProps) {
@@ -240,11 +240,8 @@ function ProjectSettingsSession({ detail, refreshProject }: ProjectDetailViewPro
                 pagination={{ current: coverPage, pageSize: coverPageSize, total: coverAssetsQuery.data?.total || 0, onChange: (nextPage, nextPageSize) => { setCoverPage(nextPageSize !== coverPageSize ? 1 : nextPage); setCoverPageSize(nextPageSize); } }}
                 upload={{ accept: "image/png,image/jpeg,image/webp,image/avif", description: "支持 PNG、JPG、WebP、AVIF", onUpload: async (files) => {
                     const file = Array.from(files)[0];
-                    if (!file?.type.startsWith("image/")) throw new Error("请选择图片文件");
-                    const uploaded = await uploadImage(file);
-                    const resourceId = resourceIdFromStorageKey(uploaded.storageKey);
-                    if (!resourceId) throw new Error("图片上传未同步到服务端资源库，请检查后端连接");
-                    const id = addAsset({ kind: "image", title: file.name.replace(/\.[^.]+$/, "") || "项目主图", coverUrl: uploaded.url, tags: ["项目主图"], status: "confirmed", source: "项目设置", data: { dataUrl: uploaded.url, storageKey: uploaded.storageKey, width: uploaded.width, height: uploaded.height, bytes: uploaded.bytes, mimeType: uploaded.mimeType } });
+                    if (!file) throw new Error("请选择图片文件");
+                    const id = addAsset(await uploadProjectCover(file));
                     return [id];
                 } }}
                 onClose={() => setCoverPickerOpen(false)}

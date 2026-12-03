@@ -68,30 +68,32 @@ export function EditorSubtitleTools() {
                 <div className="mb-3 rounded-md border border-[var(--director-sequencer-border)] bg-[var(--director-control-hover)] p-2.5">
                     <div className="flex items-center justify-between">
                         <span className="text-xs font-medium text-[var(--director-dock-fg-strong)]">时间线字幕</span>
-                        <span className="text-[10px] text-[var(--director-dock-fg)]/60">{subtitleClips.length} 条</span>
+                        <span className="text-xs text-[var(--user-ink-muted)]">{subtitleClips.length} 条</span>
                     </div>
                     {subtitleClips.length === 0 ? (
-                        <p className="mt-2 text-[11px] leading-relaxed text-[var(--director-dock-fg)]/55">暂无字幕快照。粘贴 SRT 导入后，字幕会重建到时间线。</p>
+                        <p className="mt-2 text-xs leading-relaxed text-[var(--user-ink-muted)]">暂无字幕快照。粘贴 SRT 导入后，字幕会重建到时间线。</p>
                     ) : (
                         <ul className="mt-2 space-y-1">
-                            {subtitleClips.slice(0, 6).map((clip) => (
-                                <SubtitleRow key={clip.id} clip={clip} />
+                            {subtitleClips.map((clip) => (
+                                <SubtitleRow key={`${clip.id}:${clip.startMs}:${clip.durationMs}:${clip.text}`} clip={clip} />
                             ))}
-                            {subtitleClips.length > 6 && (
-                                <li className="pt-1 text-[10px] text-[var(--director-dock-fg)]/50">…共 {subtitleClips.length} 条</li>
-                            )}
+
                         </ul>
                     )}
                 </div>
 
                 <label className="mb-3 block">
-                    <span className="mb-1 block text-[11px] text-[var(--director-dock-fg)]/70">SRT 文本（导入）</span>
+                    <span>导入 SRT 文件</span>
+                    <input type="file" accept=".srt,text/plain,application/x-subrip" onChange={event => { const file = event.target.files?.[0]; if (file) void file.text().then(setSrtText).catch(() => setMessage("字幕文件读取失败")); }} />
+                </label>
+                <label className="mb-3 block">
+                    <span className="mb-1 block text-xs text-[var(--director-dock-fg)]/70">SRT 文本（导入）</span>
                     <textarea
                         value={srtText}
                         onChange={(e) => setSrtText(e.target.value)}
                         rows={8}
                         placeholder={"1\n00:00:00,500 --> 00:00:02,500\n你好，BeefTV"}
-                        className="w-full resize-y rounded-md border border-[var(--director-sequencer-border)] bg-[var(--director-control-hover)] px-2 py-1.5 font-mono text-[11px] leading-relaxed text-[var(--director-dock-fg-strong)] outline-none focus:border-[var(--workspace-accent)]/60"
+                        className="w-full resize-y rounded-md border border-[var(--director-sequencer-border)] bg-[var(--director-control-hover)] px-2 py-1.5 font-mono text-xs leading-relaxed text-[var(--director-dock-fg-strong)] outline-none focus:border-[var(--workspace-accent)]/60"
                     />
                 </label>
 
@@ -114,18 +116,7 @@ export function EditorSubtitleTools() {
                     </button>
                 </div>
 
-                <div className="rounded-md border border-[var(--director-sequencer-border)] bg-[var(--director-control-hover)] p-2.5">
-                    <div className="flex items-center justify-between">
-                        <span className="text-xs font-medium text-[var(--director-dock-fg-strong)]">AI 高亮</span>
-                        <span className="rounded-full bg-[var(--director-dock-active-surface)] px-1.5 py-0.5 text-[10px] text-[var(--director-dock-fg)]/80">可用</span>
-                    </div>
-                    <p className="mt-1.5 text-[11px] leading-relaxed text-[var(--director-dock-fg)]/55">
-                        AI 字幕高亮与关键词标注已实现，入口在画布「字幕」弹窗（点击字幕 → AI 高亮，走 ai.text 权限）。
-                        时间线字幕片段由该字幕快照重建而来；待编辑器预览支持字幕文本渲染后，高亮会随快照同步到这里。
-                    </p>
-                </div>
-
-                {message && <p className="mt-2 text-[11px] text-[var(--director-dock-fg)]/70">{message}</p>}
+                {message && <p className="mt-2 text-xs text-[var(--director-dock-fg)]/70">{message}</p>}
             </div>
         </div>
     );
@@ -133,12 +124,23 @@ export function EditorSubtitleTools() {
 
 
 function SubtitleRow({ clip }: { clip: TimelineClip }) {
-    return (
-        <li className="flex items-baseline gap-2 rounded border border-[var(--director-sequencer-border)]/70 bg-[var(--director-control-hover)]/60 px-1.5 py-1">
-            <span className="shrink-0 tabular-nums text-[10px] text-[var(--director-dock-fg)]/60">
-                {formatTimelineTime(clip.startMs)} – {formatTimelineTime(clip.startMs + clip.durationMs)}
-            </span>
-            <span className="truncate text-[11px] text-[var(--director-dock-fg)]/80">{clip.text ?? ""}</span>
-        </li>
-    );
+    const { dispatch } = useEditorStoreContext();
+    const [text, setText] = useState(clip.text || "");
+    const [start, setStart] = useState(clip.startMs);
+    const [end, setEnd] = useState(clip.startMs + clip.durationMs);
+    const [error, setError] = useState("");
+    const save = () => {
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || end <= start) { setError("结束时间必须晚于开始时间"); return; }
+        dispatch({ op: "trimClip", payload: { id: clip.id, startMs: start, durationMs: end - start } });
+        dispatch({ op: "setClipProperty", payload: { id: clip.id, patch: { text } } });
+        setError("");
+    };
+    return <li className="flex flex-col gap-2 rounded border border-[var(--director-sequencer-border)] p-2 text-xs">
+        <span>{formatTimelineTime(clip.startMs)} – {formatTimelineTime(clip.startMs + clip.durationMs)}</span>
+        <label>开始时间（毫秒）<input type="number" min={0} value={start} onChange={event => setStart(Number(event.target.value))} /></label>
+        <label>结束时间（毫秒）<input type="number" min={0} value={end} onChange={event => setEnd(Number(event.target.value))} /></label>
+        <textarea aria-label="字幕文本" value={text} onChange={event => setText(event.target.value)} />
+        <button type="button" onClick={save}>保存字幕修改</button>
+        {error && <span role="alert">{error}</span>}
+    </li>;
 }

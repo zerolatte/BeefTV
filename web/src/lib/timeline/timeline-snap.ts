@@ -2,6 +2,7 @@
 // 候选时间点吸附到播放头或其它片段边缘（起点/终点），取阈值内最近目标。
 
 import type { TimelineClip } from "@/types/timeline";
+import { quantizeTimelineMs } from "./timeline-time";
 
 export type SnapTargetKind = "playhead" | "clip-edge";
 
@@ -26,7 +27,9 @@ export type ComputeSnapResult = {
 };
 
 export function computeSnap(args: ComputeSnapArgs): ComputeSnapResult {
-    const { candidateMs, playheadMs, clips, excludeClipId, pxPerMs, thresholdPx, enabled } = args;
+    const { clips, excludeClipId, pxPerMs, thresholdPx, enabled } = args;
+    const candidateMs = quantizeTimelineMs(args.candidateMs);
+    const playheadMs = quantizeTimelineMs(args.playheadMs);
     if (!enabled) {
         return { snappedMs: candidateMs, targets: [] };
     }
@@ -40,8 +43,8 @@ export function computeSnap(args: ComputeSnapArgs): ComputeSnapResult {
 
     for (const clip of clips) {
         if (clip.id === excludeClipId) continue;
-        const start = clip.startMs;
-        const end = clip.startMs + clip.durationMs;
+        const start = quantizeTimelineMs(clip.startMs);
+        const end = quantizeTimelineMs(clip.startMs + clip.durationMs);
         if (Math.abs(candidateMs - start) <= thresholdMs) {
             candidates.push({ ms: start, kind: "clip-edge" });
         }

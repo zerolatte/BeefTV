@@ -260,7 +260,6 @@ type WorkerExecuteDeps struct {
 	BeginRouteAttempt     func(*model.Task) (*model.RouteAttempt, error)
 	ExecuteRoute          func(context.Context, *model.Task, *model.RouteAttempt) (RouteExecutionResult, error)
 	PersistGeneratedMedia func(context.Context, model.Task, map[string]interface{}) (map[string]interface{}, error)
-	FinalizeTurnaround    func(model.Task, map[string]interface{}) (bool, error)
 	DecryptTaskInput      func(string) (string, error)
 	ShouldDeferImage      func(model.Task, error, bool) bool
 	DeferImage            func(model.Task) error
@@ -331,9 +330,6 @@ func ExecuteClaimedTask(deps WorkerExecuteDeps, session taskruntime.Session) tas
 	providerAccepted := providerSucceeded || strings.TrimSpace(task.ProviderRequestID) != ""
 	if err == nil {
 		result, err = deps.PersistGeneratedMedia(ctx, *task, result)
-	}
-	if err == nil {
-		_, err = deps.FinalizeTurnaround(*task, result)
 	}
 	if err != nil {
 		channelSlotFailedBeforeRequest := false

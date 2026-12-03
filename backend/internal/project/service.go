@@ -63,8 +63,23 @@ func mapProjectWriteError(err error) error {
 	if err == nil {
 		return nil
 	}
+	if errors.Is(err, repository.ErrProjectNameConflict) {
+		value := kernel.WrapAppError(kernel.CodeConflict, "项目名称已存在，请使用其他名称", err)
+		value.Reason = "project_name_conflict"
+		return value
+	}
+	if errors.Is(err, repository.ErrProductionReferenced) {
+		value := kernel.WrapAppError(kernel.CodeConflict, err.Error(), err)
+		value.Reason = "production_referenced"
+		return value
+	}
 	if errors.Is(err, repository.ErrProjectRevisionConflict) {
 		return kernel.WrapAppError(kernel.CodeConflict, "项目已被其他操作更新，请重新加载后再保存", err)
+	}
+	if errors.Is(err, repository.ErrProjectDeliveryBusy) {
+		value := kernel.WrapAppError(kernel.CodeConflict, err.Error(), err)
+		value.Reason = "delivery_in_progress"
+		return value
 	}
 	if errors.Is(err, repository.ErrExpectedRevisionRequired) {
 		return kernel.BadAuthRequest("请刷新后再保存分镜")
@@ -223,7 +238,7 @@ func (s *Service) DuplicateProject(userID, projectID string) (model.Project, err
 	clone.Revision = 1
 	clone.CreatedAt, clone.UpdatedAt = now, now
 	if err := s.repo.CloneProject(userID, projectID, &clone); err != nil {
-		return model.Project{}, err
+		return model.Project{}, mapProjectWriteError(err)
 	}
 	return clone, nil
 }
@@ -284,7 +299,7 @@ func (s *Service) CreateProject(userID string, req CreateProjectRequest) (model.
 		steps = seed.Steps
 	}
 	if err := s.repo.CreateProjectWithWorkflow(&item, instance, steps); err != nil {
-		return model.Project{}, err
+		return model.Project{}, mapProjectWriteError(err)
 	}
 	return item, nil
 }
@@ -404,11 +419,13 @@ func (s *Service) DeleteProject(userID string, id string) error {
 	if activeTaskCount > 0 {
 		return kernel.BadAuthRequest("项目仍有进行中的生成任务，请等待任务完成或取消后再删除")
 	}
-	if err := s.repo.DeleteProject(userID, id, canvasUpdates); err != nil {
+	if err := s.withProductionDeletion(userID, id, "", "", func(repo *repository.Repository) error {
+		return repo.DeleteProject(userID, id, canvasUpdates)
+	}); err != nil {
 		if errors.Is(err, repository.ErrProjectHasActiveTasks) {
 			return kernel.BadAuthRequest("项目仍有进行中的生成任务，请等待任务完成或取消后再删除")
 		}
-		return err
+		return mapProjectWriteError(err)
 	}
 	return nil
 }

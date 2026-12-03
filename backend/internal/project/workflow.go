@@ -12,6 +12,7 @@ import (
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
+	localtask "infinite-canvas/backend/internal/task"
 
 	"gorm.io/gorm"
 )
@@ -265,6 +266,9 @@ func (s *Service) RegisterTaskOutput(userID string, projectID string, stepID str
 	} else if shotRevisionID != "" {
 		return model.WorkflowStepInstance{}, kernel.BadAuthRequest("镜头版本缺少所属镜头")
 	}
+	if err := validateProductionOutputIdentity(task.InputJSON, stepID, unitID, shotID, shotRevisionID); err != nil {
+		return model.WorkflowStepInstance{}, err
+	}
 	if versionID := strings.TrimSpace(req.AssetVersionID); versionID != "" {
 		if _, err := s.repo.AssetVersionForProject(projectID, versionID); err != nil {
 			return model.WorkflowStepInstance{}, err
@@ -273,6 +277,22 @@ func (s *Service) RegisterTaskOutput(userID string, projectID string, stepID str
 	if resourceID := strings.TrimSpace(req.ResourceID); resourceID != "" {
 		if _, err := s.repo.ResourceForUser(userID, resourceID); err != nil {
 			return model.WorkflowStepInstance{}, err
+		}
+		matched := false
+		outputs, outputErr := s.productionTaskOutputs(*task)
+		if outputErr != nil {
+			return model.WorkflowStepInstance{}, outputErr
+		}
+		for _, output := range outputs {
+			if output.ResourceID == resourceID && output.MaterializationErrorCode == "" {
+				matched = true
+				req.MediaType = output.MediaType
+				req.Role = localtask.OutputRole(output.OutputIndex)
+				break
+			}
+		}
+		if !matched {
+			return model.WorkflowStepInstance{}, kernel.BadAuthRequest("资源不是原任务的权威输出")
 		}
 	}
 	metadata := strings.TrimSpace(req.MetadataJSON)
@@ -283,10 +303,7 @@ func (s *Service) RegisterTaskOutput(userID string, projectID string, stepID str
 		return model.WorkflowStepInstance{}, kernel.BadAuthRequest("产物元数据必须是有效 JSON")
 	}
 	now := time.Now()
-	outputJSON := strings.TrimSpace(req.OutputJSON)
-	if outputJSON == "" {
-		outputJSON = task.ResultJSON
-	}
+	outputJSON := task.ResultJSON
 	if strings.TrimSpace(outputJSON) == "" {
 		outputJSON = "{}"
 	}
@@ -296,7 +313,7 @@ func (s *Service) RegisterTaskOutput(userID string, projectID string, stepID str
 		if role == "" {
 			role = "output"
 		}
-		if !validShotAssetRole(role) {
+		if !validShotAssetRole(role) && !strings.HasPrefix(role, "output:") {
 			return model.WorkflowStepInstance{}, kernel.BadAuthRequest("不支持的产物用途")
 		}
 		representation = &model.AssetRepresentation{ID: kernel.NewID(), TaskID: task.ID, AssetVersionID: strings.TrimSpace(req.AssetVersionID), ResourceID: strings.TrimSpace(req.ResourceID), MediaType: strings.TrimSpace(req.MediaType), Role: role, MetadataJSON: metadata, CreatedAt: now}
@@ -320,7 +337,7 @@ func (s *Service) RegisterTaskOutput(userID string, projectID string, stepID str
 }
 
 func planRegisteredTaskOutput(now time.Time, taskID, outputJSON, metadata, resourceID, artifactType, shotRevisionID string, current repository.WorkflowOutputCurrent) (repository.WorkflowOutputPlan, error) {
-	if current.ExistingLink != nil {
+	if current.ExistingLink != nil && current.Shot == nil {
 		return repository.WorkflowOutputPlan{}, nil
 	}
 	if current.Step.Status == model.WorkflowStepStatusFailed {
@@ -339,7 +356,7 @@ func planRegisteredTaskOutput(now time.Time, taskID, outputJSON, metadata, resou
 		plan.Artifact = &model.ShotArtifact{
 			ID: kernel.NewID(), ProjectID: current.Shot.ProjectID, UnitID: current.Shot.UnitID, ShotID: current.Shot.ID,
 			RevisionID: shotRevisionID, TaskID: taskID, Type: artifactType, ResourceID: resourceID,
-			Status: status, Selected: selected, MetadataJSON: metadata, CreatedAt: now, UpdatedAt: now,
+			Status: status, Selected: false, MetadataJSON: metadata, CreatedAt: now, UpdatedAt: now,
 		}
 	}
 	step := current.Step
@@ -483,7 +500,7 @@ func completionGateAllows(instance *model.WorkflowInstance, step *model.Workflow
 			if !ok {
 				continue
 			}
-			if artifact.UnitID == instance.UnitID && artifact.Type == artifactType && artifact.Selected && artifact.Status == "ready" && artifact.RevisionID == shot.CurrentRevisionID {
+			if artifact.UnitID == instance.UnitID && artifact.Type == artifactType && artifact.Selected && !artifact.NeedsReview && artifact.ConfirmedRevisionID == shot.CurrentRevisionID {
 				readyShots[artifact.ShotID] = struct{}{}
 			}
 		}
@@ -521,8 +538,16 @@ func (s *Service) EnsureGeneratedProjectAsset(userID, projectID, taskID, shotID,
 		return "", err
 	}
 	for _, representation := range representations {
-		if representation.Role == "output" && representation.ResourceID == resourceID && representation.AssetVersionID != "" {
-			return representation.AssetVersionID, nil
+		if strings.HasPrefix(representation.Role, "output") && representation.ResourceID == resourceID && representation.AssetVersionID != "" {
+			version, err := s.repo.AssetVersion(representation.AssetVersionID)
+			if err != nil {
+				return "", err
+			}
+			// 画布生成已保存素材版本，明确回传时还须补齐项目归属，不能另建版本。
+			if _, err := s.LinkProjectAsset(userID, projectID, LinkProjectAssetRequest{AssetID: version.AssetID, Source: AssetSourceCanvas}); err != nil {
+				return "", err
+			}
+			return version.ID, nil
 		}
 	}
 	resource, err := s.repo.ResourceForUser(userID, resourceID)
@@ -537,8 +562,8 @@ func (s *Service) EnsureGeneratedProjectAsset(userID, projectID, taskID, shotID,
 		return "", err
 	}
 	now := time.Now()
-	assetID := GeneratedEntityID("asset", taskID)
-	versionID := GeneratedEntityID("version", taskID)
+	assetID := GeneratedEntityID("asset", taskID+":"+resourceID)
+	versionID := GeneratedEntityID("version", taskID+":"+resourceID)
 	label := "图片"
 	if mediaType == "video" {
 		label = "视频"

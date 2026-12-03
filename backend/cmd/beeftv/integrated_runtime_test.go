@@ -14,8 +14,7 @@ import (
 	"infinite-canvas/backend/internal/bootstrap"
 )
 
-// Exercise the built CLI and official MCP client against the actual integrated
-// service, with a fresh SQLite workspace and no configured model provider.
+// 使用真实桌面运行时、新建 SQLite 工作区和无模型配置验证 CLI 与官方 MCP 客户端。
 func TestCLIAndMCPAgainstIsolatedIntegratedRuntime(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds CLI and starts isolated loopback service")
@@ -37,7 +36,7 @@ func TestCLIAndMCPAgainstIsolatedIntegratedRuntime(t *testing.T) {
 	start := func() {
 		t.Helper()
 		var err error
-		runtime, err = bootstrap.Open(context.Background(), bootstrap.Config{Profile: bootstrap.ProfileServer, DataDir: dataDir, ListenAddr: "127.0.0.1:0", AutoMigrate: true, ShutdownTimeout: 5 * time.Second})
+		runtime, err = bootstrap.Open(context.Background(), bootstrap.Config{Profile: bootstrap.ProfileDesktop, DataDir: dataDir, ListenAddr: "127.0.0.1:0", AutoMigrate: true, ShutdownTimeout: 5 * time.Second})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -45,6 +44,7 @@ func TestCLIAndMCPAgainstIsolatedIntegratedRuntime(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Setenv("BEEFTV_BASE_URL", runtime.BaseURL())
+		t.Setenv("BEEFTV_DESKTOP_TOKEN", runtime.LaunchToken())
 		owner, err := agentops.EnsureOwnerToken(dataDir)
 		if err != nil {
 			t.Fatal(err)

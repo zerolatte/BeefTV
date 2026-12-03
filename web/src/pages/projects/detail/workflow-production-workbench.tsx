@@ -1,3 +1,8 @@
+import { ProductionBatchActions } from "./production-batch";
+import { ProductionAssetRow } from "./production-asset-row";
+import { ShotApprovalActions } from "./shot-approval";
+import { UploadShotCandidate } from "./upload-shot-candidate";
+import { confirmShotDeletion } from "./confirm-shot-deletion";
 import { ImageSizePicker } from "@/components/image-size-picker";
 import { imageResolutionUsesQuality } from "@/lib/image-size-presets";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -7,7 +12,7 @@ import { SegmentedControl } from "@/components/ui/base/segmented-control";
 import { EmptyState } from "@/components/ui/product/empty-state";
 import { StatusBadge } from "@/components/ui/base/badges";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
-import { Box, ChevronDown, ChevronLeft, ChevronRight, Download, Film, Image as ImageIcon, Layers3, List, Maximize2, Play, Plus, RefreshCcw, Save, Search, SlidersHorizontal, Trash2, UsersRound, WandSparkles, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Box, ChevronDown, ChevronLeft, ChevronRight, Download, Film, Layers3, List, Maximize2, Play, Plus, RefreshCcw, Save, Search, SlidersHorizontal, Trash2, WandSparkles, X } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
@@ -15,12 +20,13 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { ModelPicker } from "@/components/model-picker";
 import { initialWorkbenchModel, refreshedWorkbenchModel } from "./workflow-model-selection";
 import { modelCapabilityConfigFor, normalizeImageValue, normalizeVideoValue, videoDurationOptions } from "@/lib/model-capabilities";
-import { customShotTitle, formatShotOrdinal, normalizeDefaultShotTitle } from "@/lib/shot-label";
+import { customShotTitle, formatShotOrdinal } from "@/lib/shot-label";
 import { declaredOrOmniVideoCapability, isBeefTVModelRoute, resolveCompatibleModel, resolveModelVideoBooleanOptions, resolveVideoOperation, type ModelRequirements } from "@/lib/model-selection";
 import { formatVideoResolutionLabel } from "@/lib/video-generation-options";
 import { submitBackendGenerationTask } from "@/services/api/generation-task";
 import { isPlatformCreditShortageHandled } from "@/services/platform-credit-shortage";
-import { type GenerationTask } from "@/services/api/task-center";
+import { recoverTask, type GenerationTask } from "@/services/api/task-center";
+import { reorderProductionShots, syncProductionOutputs } from "@/services/api/project-production";
 import {
     createUnitWorkflow,
     deleteProjectShot,
@@ -33,12 +39,11 @@ import {
     type ProjectShot,
     type ShotAssetReference,
     type ShotArtifact,
-    type ShotRevisionInput,
     type WorkflowStep,
 } from "@/services/api/projects";
 import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { skillRuntime } from "@/services/skill-runtime";
-import { modelDisplayName, modelOptionName, resolveModelChannel, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { modelDisplayName, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { SkillRuntimePicker, useSkillRuntimeCatalog } from "@/components/skills/skill-runtime-picker";
 
 import {
@@ -50,12 +55,10 @@ import {
     formatDuration,
     type ShortDramaWorkflowStage,
 } from "./workflow-shared";
-import { buildShotAssetReferenceContext, ensureShotAssetMentionPrompt, resolveShotAssetMentionPrompt } from "./workflow-shot-references";
-
-type ShotEditorValues = Omit<ShotRevisionInput, "durationMs"> & {
-    title: string;
-    durationSeconds: number;
-};
+import { buildShotAssetReferenceContext, resolveShotAssetMentionPrompt } from "./workflow-shot-references";
+import { shotRevisionInput, useShotEditorDraft, type ShotEditorValues } from "./workflow-shot-draft";
+import { latestWorkflowShotTask, performWorkflowTaskAction, workflowTaskAction } from "./workflow-task-actions";
+import { WorkflowArtifactSummary } from "./workflow-artifact-summary";
 
 type Props = {
     activeStage: ShortDramaWorkflowStage;
@@ -83,30 +86,26 @@ export default function WorkflowProductionWorkbench(props: Props) {
     const effectiveConfig = useEffectiveConfig();
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const [form] = Form.useForm<ShotEditorValues>();
-    const watchedDuration = Form.useWatch("durationSeconds", form);
     const watchedTitle = Form.useWatch("title", form);
     const [leftTab, setLeftTab] = useState<"assets" | "episodes" | "shots">("episodes");
+    const [activePanel, setActivePanel] = useState<"library" | "editor" | "preview">("editor");
     const [previewTab, setPreviewTab] = useState<"latest" | "history">("latest");
     const [previewArtifactId, setPreviewArtifactId] = useState("");
     const [imagePreviewArtifact, setImagePreviewArtifact] = useState<ShotArtifact | null>(null);
-    const [editorDirty, setEditorDirty] = useState(false);
     const [submittingShotIds, setSubmittingShotIds] = useState<Set<string>>(() => new Set());
+    const [recoveringTaskId, setRecoveringTaskId] = useState("");
     const [taskClock, setTaskClock] = useState(() => Date.now());
-    const activeShotIdRef = useRef(selectedShot?.id || "");
-    activeShotIdRef.current = selectedShot?.id || "";
     const shots = useMemo(() => (detail.shots || []).filter((item) => item.unitId === unitId).slice().sort((left, right) => left.position - right.position), [detail.shots, unitId]);
     const shotIndex = selectedShot ? shots.findIndex((item) => item.id === selectedShot.id) : -1;
     const revision = currentRevision(detail, selectedShot);
     const artifactType = artifactTypeForStage(activeStage);
     const artifacts = useMemo(() => selectedShot ? (detail.shotArtifacts || []).filter((item) => item.shotId === selectedShot.id && item.type === artifactType).slice().sort((left, right) => right.version - left.version) : [], [artifactType, detail.shotArtifacts, selectedShot]);
-    const shotTask = useMemo<GenerationTask | undefined>(() => {
-        return (detail.tasks || []).filter((task) => task.clientContext?.shotId === selectedShot?.id && task.clientContext?.artifactType === artifactType).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
-    }, [artifactType, detail.tasks, selectedShot?.id]);
+    const shotTask = useMemo(() => latestWorkflowShotTask(detail.tasks || [], selectedShot?.id || "", artifactType), [artifactType, detail.tasks, selectedShot?.id]);
     useEffect(() => {
-        if (shotTask?.status !== "queued" && shotTask?.status !== "running") return;
+        if (workflowTaskAction(shotTask).kind !== "wait") return;
         const timer = window.setInterval(() => setTaskClock(Date.now()), 1_000);
         return () => window.clearInterval(timer);
-    }, [shotTask?.status, shotTask?.id]);
+    }, [shotTask]);
     const shotTaskElapsed = shotTask ? formatTaskElapsed(Date.parse(shotTask.startedAt || shotTask.createdAt), taskClock) : "";
     const newestArtifact = artifacts.find((item) => item.selected) || artifacts[0];
     const previewArtifact = artifacts.find((item) => item.id === previewArtifactId) || newestArtifact;
@@ -120,9 +119,13 @@ export default function WorkflowProductionWorkbench(props: Props) {
     const [aspectRatio, setAspectRatio] = useState(detail.project.aspectRatio || "16:9");
     const [resolution, setResolution] = useState(effectiveConfig.vquality || "720");
     const [imageQuality, setImageQuality] = useState(effectiveConfig.quality || "auto");
+    const [generationSeconds, setGenerationSeconds] = useState(effectiveConfig.videoSeconds || "5");
     const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
     const { skills: availableSkills, loading: skillsLoading } = useSkillRuntimeCatalog();
     const shotAssetReferenceContext = useMemo(() => buildShotAssetReferenceContext(detail, selectedShot?.id || ""), [detail, selectedShot?.id]);
+    const editorScope = `${projectId}:${unitId}:${selectedShot?.id || ""}`;
+    const shotDraft = useShotEditorDraft(form, editorScope, selectedShot, revision, shotIndex, shotAssetReferenceContext.mentionReferences);
+    const editorDirty = shotDraft.dirty;
     const referenceByVersionId = useMemo(() => {
         const references = (detail.shotReferences || []).filter((reference) => reference.shotId === selectedShot?.id && reference.role === "reference" && reference.status === "linked");
         return new Map(references.flatMap((reference) => [
@@ -130,8 +133,6 @@ export default function WorkflowProductionWorkbench(props: Props) {
             ...(reference.asset?.primaryVersionId ? [[reference.asset.primaryVersionId, reference] as const] : []),
         ]));
     }, [detail.shotReferences, selectedShot?.id]);
-    const currentDurationSeconds = Number(watchedDuration || Math.max(0.5, (selectedShot?.durationMs || 3000) / 1000));
-    const generationSeconds = String(Math.max(1, Math.round(currentDurationSeconds)));
     const generationReferenceAudios = generationCapability === "video" ? shotAssetReferenceContext.referenceAudios : [];
     const videoEditOperation = generationCapability === "video" && shotAssetReferenceContext.referenceImages.length ? "reference_to_video" : undefined;
     const modelRequirements = useMemo<ModelRequirements>(() => ({
@@ -166,7 +167,7 @@ export default function WorkflowProductionWorkbench(props: Props) {
         ...(videoBooleanOptions || {}),
     }), [aspectRatio, effectiveConfig, generationCapability, generationSeconds, imageQuality, resolution, routedModel, videoBooleanOptions]);
     const modelSummary = routedModel ? modelDisplayName(effectiveConfig, routedModel) : "未选择模型";
-    const durationSummary = Number(watchedDuration) === -1 ? "自动" : `${Number(watchedDuration || Math.max(0.5, (selectedShot?.durationMs || 3000) / 1000))}s`;
+    const durationSummary = Number(generationSeconds) === -1 ? "生成自动时长" : `生成 ${generationSeconds}s`;
     const resolutionSummary = generationCapability === "video" ? formatVideoResolutionLabel(resolution) : imageQuality.toUpperCase();
 
     useEffect(() => {
@@ -184,39 +185,18 @@ export default function WorkflowProductionWorkbench(props: Props) {
             });
             setAspectRatio(normalized.ratio);
             setResolution(normalized.resolution);
-            form.setFieldValue("durationSeconds", Number(normalized.seconds));
+            setGenerationSeconds(normalized.seconds);
         } else if (generationCapability === "image" && profile.image) {
             const normalized = normalizeImageValue(profile.image, { size: detail.project.aspectRatio || effectiveConfig.size, quality: effectiveConfig.quality, count: "1" });
             setAspectRatio(normalized.size);
             setImageQuality(normalized.quality);
         }
-    }, [detail.project.aspectRatio, effectiveConfig, form, generationCapability, initialModel, modelScope]);
+    }, [detail.project.aspectRatio, effectiveConfig, generationCapability, initialModel, modelScope]);
 
     useEffect(() => {
-        const shotDurationSeconds = Math.max(0.5, (revision?.durationMs || selectedShot?.durationMs || 3000) / 1000);
-        const currentModel = selectedModelRef.current || initialModel;
-        const normalizedDurationSeconds = generationCapability === "video" && currentModel
-            ? Number(normalizeVideoValue(modelCapabilityConfigFor(effectiveConfig, currentModel).video!, { seconds: String(shotDurationSeconds) }).seconds)
-            : shotDurationSeconds;
-        const videoPrompt = ensureShotAssetMentionPrompt(revision?.videoPrompt || "", shotAssetReferenceContext.mentionReferences);
-        form.setFieldsValue({
-            title: normalizeDefaultShotTitle(selectedShot?.title, Math.max(0, shotIndex)),
-            plotDescription: revision?.plotDescription || selectedShot?.description || "",
-            action: revision?.action || "",
-            dialogue: revision?.dialogue || "",
-            shotSize: revision?.shotSize || "",
-            cameraAngle: revision?.cameraAngle || "",
-            cameraMovement: revision?.cameraMovement || "",
-            durationSeconds: normalizedDurationSeconds,
-            imagePrompt: revision?.imagePrompt || "",
-            videoPrompt,
-            negativePrompt: revision?.negativePrompt || "",
-            continuityNotes: revision?.continuityNotes || "",
-        });
         setPreviewArtifactId("");
         setImagePreviewArtifact(null);
-        setEditorDirty(!revision || videoPrompt !== revision.videoPrompt);
-    }, [effectiveConfig, form, generationCapability, initialModel, revision?.id, selectedShot?.id, shotAssetReferenceContext.mentionReferences]);
+    }, [artifactType, selectedShot?.id]);
 
     const changeGenerationModel = (nextModel: string) => {
         selectedModelRef.current = nextModel;
@@ -224,13 +204,13 @@ export default function WorkflowProductionWorkbench(props: Props) {
         const profile = modelCapabilityConfigFor(effectiveConfig, nextModel);
         if (generationCapability === "video" && profile.video) {
             const normalized = normalizeVideoValue(profile.video, {
-                seconds: String(form.getFieldValue("durationSeconds") || generationSeconds),
+                seconds: generationSeconds,
                 ratio: aspectRatio,
                 resolution,
             });
             setAspectRatio(normalized.ratio);
             setResolution(normalized.resolution);
-            form.setFieldValue("durationSeconds", Number(normalized.seconds));
+            setGenerationSeconds(normalized.seconds);
             return;
         }
         if (generationCapability === "image" && profile.image) {
@@ -241,7 +221,7 @@ export default function WorkflowProductionWorkbench(props: Props) {
     };
 
     const saveShot = useMutation({
-        mutationFn: async (values: ShotEditorValues) => {
+        mutationFn: async ({ values }: { scope: string; values: ShotEditorValues }) => {
             if (!selectedShot) throw new Error("请先选择镜头");
             return saveProjectShot(projectId, {
                 id: selectedShot.id,
@@ -251,10 +231,10 @@ export default function WorkflowProductionWorkbench(props: Props) {
                 position: selectedShot.position,
                 durationMs: Math.round(values.durationSeconds * 1000),
                 status: selectedShot.status,
-                revision: revisionInput(values),
+                revision: shotRevisionInput(values),
             });
         },
-        onSuccess: async () => { setEditorDirty(false); await onRefresh(); message.success("镜头脚本已保存为新版本"); },
+        onSuccess: async (_result, { scope, values }) => { shotDraft.saved(scope, values); await onRefresh(); message.success("镜头脚本已保存为新版本"); },
         onError: (error) => message.error(error instanceof Error ? error.message : "镜头保存失败"),
     });
 
@@ -265,7 +245,6 @@ export default function WorkflowProductionWorkbench(props: Props) {
             await onRefresh();
             message.success("镜头已删除");
         },
-        onError: (error) => message.error(error instanceof Error ? error.message : "镜头删除失败"),
     });
 
     const changeAssetBinding = useMutation({
@@ -277,6 +256,12 @@ export default function WorkflowProductionWorkbench(props: Props) {
         },
         onSuccess: async (_result, variables) => { await onRefresh(); message.success(variables.reference ? "已取消当前镜头的资产引用" : "资产已绑定到当前镜头"); },
         onError: (error) => message.error(error instanceof Error ? error.message : "镜头资产更新失败"),
+    });
+
+    const reorderShots = useMutation({
+        mutationFn: (shotIds: string[]) => reorderProductionShots(projectId, unitId, shotIds, detail.project.revision),
+        onSuccess: async () => { await onRefresh(); message.success("镜头顺序已保存"); },
+        onError: (error) => message.error(error instanceof Error ? error.message : "镜头排序失败"),
     });
 
     const generateArtifact = async () => {
@@ -291,9 +276,8 @@ export default function WorkflowProductionWorkbench(props: Props) {
                 productionStep = (initialized.workflow.steps || []).find((step) => step.stepKey === activeStage);
             }
             if (!productionStep) throw new Error("当前生成阶段不可用，请刷新页面后重试");
-            if (productionStep.status === "failed") throw new Error("当前生成阶段失败，请刷新后重试");
             if (!routedModel) throw new Error(activeStage === "video" ? "请先配置视频模型" : "请先配置图片模型");
-            const saved = await saveProjectShot(projectId, {
+            const saved = editorDirty ? await saveProjectShot(projectId, {
                 id: submittingShot.id,
                 unitId,
                 title: values.title,
@@ -301,10 +285,10 @@ export default function WorkflowProductionWorkbench(props: Props) {
                 position: submittingShot.position,
                 durationMs: Math.round(values.durationSeconds * 1000),
                 status: submittingShot.status,
-                revision: revisionInput(values),
-            });
+                revision: shotRevisionInput(values),
+            }) : { shot: submittingShot };
             const mode = generationCapability;
-            const config = { ...generationConfig, videoSeconds: String(Math.max(1, Math.round(values.durationSeconds))) };
+            const config = generationConfig;
             if (!isAiConfigReady(config, routedModel)) throw new Error("当前模型渠道配置不完整，请先到设置中补齐");
             const basePrompt = mode === "video"
                 ? [values.videoPrompt || values.plotDescription, values.action, values.dialogue && `台词：${values.dialogue}`, values.continuityNotes].filter(Boolean).join("\n")
@@ -345,10 +329,10 @@ export default function WorkflowProductionWorkbench(props: Props) {
                     source: "short-drama-workflow",
                     ...(submittedVideoOperation ? { videoEditOperation: submittedVideoOperation } : {}),
                     resolvedCharacterVersions: shotAssetReferenceContext.resolvedCharacterVersions,
-                    artifactMetadata: { model: routedModel, aspectRatio, resolution, durationSeconds: values.durationSeconds, ...skillExecution.metadata },
+                    artifactMetadata: { model: routedModel, aspectRatio, resolution, durationSeconds: Number(generationSeconds), ...skillExecution.metadata },
                 },
             });
-            if (activeShotIdRef.current === submittingShot.id) setEditorDirty(false);
+            shotDraft.saved(`${projectId}:${unitId}:${submittingShot.id}`, values);
             await onRefresh();
             message.success(`${productionStageCopy[activeStage as "storyboard" | "previz" | "video"].label}任务已提交`);
         } catch (error) {
@@ -364,15 +348,45 @@ export default function WorkflowProductionWorkbench(props: Props) {
 
     const stageCopy = productionStageCopy[activeStage as "storyboard" | "previz" | "video"];
     const selectedShotSubmitting = submittingShotIds.has(selectedShot?.id || "");
+    const taskAction = workflowTaskAction(shotTask);
+    const generationBusy = selectedShotSubmitting || recoveringTaskId === shotTask?.id || taskAction.kind === "wait";
+    const editorBusy = saveShot.isPending || deleteShot.isPending || changeAssetBinding.isPending || reorderShots.isPending;
+    const generationLabel = selectedShotSubmitting ? `${stageCopy.action}（正在提交）`
+        : taskAction.kind === "wait" ? `${taskAction.label}（${shotTaskElapsed}）`
+        : taskAction.kind === "generate" && !shotTask ? stageCopy.action : taskAction.label;
+
+    const requestGeneration = async () => {
+        if (generationBusy || editorBusy) return;
+        try {
+            await performWorkflowTaskAction(shotTask, {
+                generate: generateArtifact,
+                recover: async (taskId) => {
+                    setRecoveringTaskId(taskId);
+                    try {
+                        await recoverTask(taskId);
+                        await syncProductionOutputs(projectId, unitId);
+                        await onRefresh();
+                        message.success("已恢复原任务取回，不会重新生成");
+                    } finally { setRecoveringTaskId(""); }
+                },
+                confirm: async (copy) => Boolean(await modal.confirm({ ...copy, okText: "确认重新生成", cancelText: "取消" })),
+            });
+        } catch (error) { message.error(error instanceof Error ? error.message : "任务操作失败"); }
+    };
 
     if (!selectedShot) {
         return <div className="workflow-empty-shot"><EmptyState size="compact" title="当前章节还没有分镜" action={<Button type="primary" icon={<Plus className="size-4" />} loading={addingShot} onClick={onAddShot}>新增第一个分镜</Button>} /></div>;
     }
 
-    const requestShotSelection = (nextShotId: string) => {
-        if (nextShotId === selectedShot.id) return;
-        if (!editorDirty) {
+    const requestShotSelection = (nextShotId: string, nextStage = activeStage) => {
+        if (nextShotId === selectedShot.id && nextStage === activeStage) { setActivePanel("editor"); return; }
+        const select = () => {
             onSelectShot(nextShotId);
+            setActivePanel("editor");
+            if (nextStage !== activeStage) navigate(`/projects/${projectId}/workflow/${unitId}/${nextStage}`);
+        };
+        if (!editorDirty) {
+            select();
             return;
         }
         modal.confirm({
@@ -380,7 +394,7 @@ export default function WorkflowProductionWorkbench(props: Props) {
             content: "切换镜头会放弃这些修改。",
             okText: "放弃修改并切换",
             cancelText: "继续编辑",
-            onOk: () => onSelectShot(nextShotId),
+            onOk: select,
         });
     };
 
@@ -400,16 +414,10 @@ export default function WorkflowProductionWorkbench(props: Props) {
 
     const requestDeleteShot = () => {
         const nextShot = shots[shotIndex + 1] || shots[shotIndex - 1];
-        modal.confirm({
-            title: `删除镜头“${watchedTitle || selectedShot.title || "未命名镜头"}”？`,
-            content: editorDirty
-                ? "该镜头的未保存修改、脚本版本、资产引用和生成产物都会被删除，且无法恢复。"
-                : "该镜头的脚本版本、资产引用和生成产物都会被删除，且无法恢复。",
-            okText: "删除镜头",
-            okButtonProps: { danger: true },
-            cancelText: "取消",
-            centered: true,
-            onOk: () => deleteShot.mutateAsync({ shotId: selectedShot.id, nextShotId: nextShot?.id || "" }),
+        confirmShotDeletion(modal.confirm, {
+            title: watchedTitle || selectedShot.title || "未命名镜头",
+            dirty: editorDirty,
+            onDelete: () => deleteShot.mutateAsync({ shotId: selectedShot.id, nextShotId: nextShot?.id || "" }),
         });
     };
 
@@ -420,7 +428,11 @@ export default function WorkflowProductionWorkbench(props: Props) {
 
     return (
         <div className="workflow-production-shell">
-            <div className="workflow-production-main">
+            <ProductionBatchActions detail={detail} unitId={unitId} config={generationConfig} mode={generationCapability} stage={activeStage} onRefresh={onRefresh} onOpenShot={requestShotSelection} />
+            <div className="workflow-production-main" data-panel={activePanel}>
+                <div className="workflow-panel-switch">
+                    <SegmentedControl block size="sm" ariaLabel="制作工作区" value={activePanel} onChange={setActivePanel} options={[{ value: "library", label: "章节与资产" }, { value: "editor", label: "镜头编辑" }, { value: "preview", label: "产物预览" }]} />
+                </div>
                 <aside className="workflow-library-panel">
                         <SegmentedControl
                         block
@@ -430,9 +442,16 @@ export default function WorkflowProductionWorkbench(props: Props) {
                         options={[{ value: "episodes", label: "章节" }, { value: "shots", label: "镜头" }, { value: "assets", label: "资产" }]}
                     />
                     <div className="workflow-library-scroll thin-scrollbar">
-                        {leftTab === "assets" ? <AssetLibrary detail={detail} referenceByVersionId={referenceByVersionId} changing={changeAssetBinding.isPending} onToggle={(asset, reference) => changeAssetBinding.mutate({ asset, reference })} /> : null}
-                        {leftTab === "episodes" ? <EpisodeLibrary detail={detail} activeUnitId={unitId} projectId={projectId} activeStage={activeStage} /> : null}
-                        {leftTab === "shots" ? <ShotLibrary detail={detail} shots={shots} selectedShotId={selectedShot.id} onSelectShot={requestShotSelection} /> : null}
+                        {leftTab === "assets" ? <AssetLibrary detail={detail} referenceByVersionId={referenceByVersionId} changing={editorBusy || selectedShotSubmitting} onToggle={(asset, reference) => changeAssetBinding.mutate({ asset, reference })} /> : null}
+                        {leftTab === "episodes" ? <EpisodeLibrary detail={detail} activeUnitId={unitId} projectId={projectId} activeStage={activeStage} onNavigate={url => {
+                            if (!editorDirty) { navigate(url); return; }
+                            modal.confirm({ title: "当前镜头有未保存修改", content: "切换章节会放弃这些修改。", okText: "放弃修改并切换", cancelText: "继续编辑", onOk: () => navigate(url) });
+                        }} /> : null}
+                        {leftTab === "shots" ? <ShotLibrary detail={detail} shots={shots} selectedShotId={selectedShot.id} onSelectShot={requestShotSelection} moving={editorBusy || selectedShotSubmitting} onMove={(index, offset) => {
+                            const next = shots.map(shot => shot.id);
+                            [next[index], next[index + offset]] = [next[index + offset], next[index]];
+                            reorderShots.mutate(next);
+                        }} /> : null}
                     </div>
                 </aside>
 
@@ -445,12 +464,13 @@ export default function WorkflowProductionWorkbench(props: Props) {
                         </div>
                         <div className="flex items-center gap-1"><span className="mr-1 text-[var(--fs-micro)] text-foreground/45">{shotIndex + 1} / {shots.length}</span><Button type="text" size="small" icon={<ChevronLeft className="size-4" />} disabled={shotIndex <= 0} onClick={() => selectRelativeShot(-1)} aria-label="上一个镜头" /><Button type="text" size="small" icon={<ChevronRight className="size-4" />} disabled={shotIndex >= shots.length - 1} onClick={() => selectRelativeShot(1)} aria-label="下一个镜头" /></div>
                     </header>
-                    <Form form={form} layout="vertical" className="workflow-shot-form" onValuesChange={() => setEditorDirty(true)} onFinish={(values) => saveShot.mutate(values)}>
+                    <Form form={form} layout="vertical" className="workflow-shot-form" onValuesChange={shotDraft.changed} onFinish={(values) => saveShot.mutate({ scope: editorScope, values })}>
                         <div className="workflow-shot-form-scroll thin-scrollbar">
                             <div className="workflow-form-section-heading"><span>镜头脚本</span><small>先写清镜头里发生什么，再调整生成参数</small></div>
                             <Form.Item name="title" label="镜头名称" rules={[{ required: true, message: "请输入镜头名称" }]}><Input placeholder="用一句话概括这个镜头" /></Form.Item>
+                            <Form.Item name="durationSeconds" label="制片时长（秒）" rules={[{ required: true, message: "请输入制片时长" }, { type: "number", min: 0.5, message: "制片时长至少为 0.5 秒" }]}><InputNumber className="w-full" min={0.5} step={0.5} /></Form.Item>
                             <Form.Item name="videoPrompt" label="视频提示词" rules={[{ required: true, message: "请输入视频提示词" }]}><ShotAssetMentionTextarea references={shotAssetReferenceContext.mentionReferences} /></Form.Item>
-                            <BoundAssets detail={detail} shotId={selectedShot.id} changing={changeAssetBinding.isPending} onUnlink={(reference) => changeAssetBinding.mutate({ reference })} />
+                            <BoundAssets detail={detail} shotId={selectedShot.id} changing={editorBusy || selectedShotSubmitting} onUnlink={(reference) => changeAssetBinding.mutate({ reference })} />
                             <div className="workflow-form-grid">
                                 <Form.Item name="action" label="表演与动作"><Input.TextArea autoSize={{ minRows: 3, maxRows: 6 }} placeholder="按动作节拍描述人物表演、走位和物体运动" /></Form.Item>
                                 <Form.Item name="dialogue" label="对白 / 旁白"><Input.TextArea autoSize={{ minRows: 3, maxRows: 6 }} placeholder="填写对白、旁白或需要保留的声音信息" /></Form.Item>
@@ -478,11 +498,11 @@ export default function WorkflowProductionWorkbench(props: Props) {
                                     </Form.Item>
                                     <Form.Item label="技能库"><SkillRuntimePicker profile="shortDrama" skills={availableSkills} loading={skillsLoading} value={selectedSkillIds} onChange={setSelectedSkillIds} /></Form.Item>
                                     <div className="workflow-form-grid is-three">
-                                        <Form.Item name="durationSeconds" label="镜头时长（秒）">
-                                            {generationCapability === "video" && videoProfile?.duration.selection === "enum"
-                                                ? <Select options={videoDurationOptions(videoProfile).map((value) => ({ value, label: value === -1 ? "自动" : `${value} 秒` }))} />
-                                                : <InputNumber className="w-full" min={generationCapability === "video" ? videoProfile?.duration.min || 1 : 0.5} max={generationCapability === "video" ? videoProfile?.duration.max || 60 : 60} step={generationCapability === "video" ? videoProfile?.duration.step || 1 : 0.5} />}
-                                        </Form.Item>
+                                        {generationCapability === "video" ? <Form.Item label="单次生成时长（秒）" extra="按所选模型设置，不改变制片时长">
+                                            {videoProfile?.duration.selection === "enum"
+                                                ? <Select value={Number(generationSeconds)} disabled={!routedModel} onChange={value => setGenerationSeconds(String(value))} options={videoDurationOptions(videoProfile).map((value) => ({ value, label: value === -1 ? "自动" : `${value} 秒` }))} />
+                                                : <InputNumber className="w-full" value={Number(generationSeconds)} disabled={!routedModel} onChange={value => { if (value !== null) setGenerationSeconds(String(value)); }} min={videoProfile?.duration.min || 1} max={videoProfile?.duration.max} step={videoProfile?.duration.step || 1} />}
+                                        </Form.Item> : null}
                                         {generationCapability === "video" ? <Form.Item label="画幅"><Select value={aspectRatio} onChange={setAspectRatio} options={(videoProfile?.ratios || []).map((value) => ({value, label:value}))} /></Form.Item> : null}
                                         {generationCapability === "video" ? (
                                             <Form.Item label="分辨率"><Select value={resolution} onChange={setResolution} options={(videoProfile?.resolutions || []).map((value) => ({ value, label: formatVideoResolutionLabel(value) }))} /></Form.Item>
@@ -517,7 +537,7 @@ export default function WorkflowProductionWorkbench(props: Props) {
                             </WorkflowDisclosure>
                         </div>
                         <footer className="workflow-editor-actions">
-                            <div className="flex items-center gap-2"><Button danger icon={<Trash2 className="size-4" />} loading={deleteShot.isPending} disabled={saveShot.isPending || selectedShotSubmitting || changeAssetBinding.isPending} onClick={requestDeleteShot}>删除镜头</Button><Button htmlType="submit" icon={<Save className="size-4" />} loading={saveShot.isPending} disabled={!editorDirty || deleteShot.isPending}>保存脚本</Button><Button type="primary" icon={<Play className="size-4" />} loading={selectedShotSubmitting || shotTask?.status === "queued" || shotTask?.status === "running"} disabled={deleteShot.isPending} onClick={() => void generateArtifact()}>{selectedShotSubmitting ? `${stageCopy.action}（正在提交）` : shotTask?.status === "queued" || shotTask?.status === "running" ? `${stageCopy.action}（已运行${shotTaskElapsed}）` : shotTask?.status === "failed" ? `${stageCopy.action}（上次失败，可重试）` : shotTask?.status === "succeeded" && !newestArtifact ? `${stageCopy.action}（已完成，正在同步）` : newestArtifact ? `${stageCopy.action}（已生成）` : stageCopy.action}</Button></div>
+                            <div className="flex flex-wrap items-center gap-2"><Button danger icon={<Trash2 className="size-4" />} loading={deleteShot.isPending} disabled={editorBusy || selectedShotSubmitting} onClick={requestDeleteShot}>删除镜头</Button><Button htmlType="submit" icon={<Save className="size-4" />} loading={saveShot.isPending} disabled={!editorDirty || editorBusy || selectedShotSubmitting}>保存脚本</Button><Button type="primary" icon={<Play className="size-4" />} loading={generationBusy} disabled={editorBusy || taskAction.kind === "blocked"} onClick={() => void requestGeneration()}>{generationLabel}</Button></div>
                         </footer>
                     </Form>
                 </section>
@@ -539,8 +559,12 @@ export default function WorkflowProductionWorkbench(props: Props) {
                     </header>
                     <div className="workflow-preview-scroll thin-scrollbar">
                         {previewTab === "latest" ? <LatestPreview artifact={previewArtifact} emptyText={stageCopy.empty} onPreviewImage={setImagePreviewArtifact} /> : <ArtifactHistory artifacts={artifacts} activeId={previewArtifact?.id} onSelect={(artifact) => { setPreviewArtifactId(artifact.id); setPreviewTab("latest"); }} />}
-                        <div className="workflow-preview-summary"><div className="flex items-center justify-between gap-2"><span className="text-xs font-medium">当前产物</span><ArtifactStatus artifact={newestArtifact} compact /></div><div className="mt-1 text-[var(--fs-micro)] text-foreground/45">{newestArtifact ? `${formatDuration(selectedShot.durationMs)} · ${resolution}p · v${newestArtifact.version}` : "当前镜头还没有生成产物"}</div></div>
-                        <div className="workflow-preview-actions"><Button icon={<RefreshCcw className="size-3.5" />} loading={selectedShotSubmitting || shotTask?.status === "queued" || shotTask?.status === "running"} onClick={() => void generateArtifact()}>重新生成</Button><Button icon={<Download className="size-3.5" />} disabled={!previewArtifact?.resourceId} onClick={() => previewArtifact?.resourceId && void downloadArtifact(previewArtifact, selectedShot.title, message.error)}>下载{activeStage === "video" ? "视频" : "图片"}</Button></div>
+                        <WorkflowArtifactSummary artifact={previewArtifact} />
+                        <ShotApprovalActions projectId={projectId} shot={selectedShot} artifact={previewArtifact} onRefresh={onRefresh} />
+                        <UploadShotCandidate projectId={projectId} shot={selectedShot} type={artifactTypeForStage(activeStage)} onRefresh={onRefresh} />
+                        {taskAction.message ? <p role="status" className="px-3 text-xs text-[var(--user-ink-muted)]">{taskAction.message}</p> : null}
+                        {shotTask?.error ? <p role="alert" className="px-3 text-xs text-[var(--user-ink-muted)]">{shotTask.error}</p> : null}
+                        <div className="workflow-preview-actions"><Button icon={<RefreshCcw className="size-3.5" />} loading={generationBusy} disabled={editorBusy || taskAction.kind === "blocked"} onClick={() => void requestGeneration()}>{taskAction.kind === "generate" ? "重新生成" : taskAction.label}</Button><Button icon={<Download className="size-3.5" />} disabled={!previewArtifact?.resourceId} onClick={() => previewArtifact?.resourceId && void downloadArtifact(previewArtifact, selectedShot.title, message.error)}>下载{activeStage === "video" ? "视频" : "图片"}</Button></div>
                         <ArtifactHistory artifacts={artifacts.slice(0, 4)} activeId={previewArtifact?.id} onSelect={(artifact) => setPreviewArtifactId(artifact.id)} compact />
                     </div>
                 </aside>
@@ -599,7 +623,7 @@ function AssetLibrary({ detail, referenceByVersionId, changing, onToggle }: { de
     }, [assetsPage]);
     const total = assetsQuery.data?.total || 0;
     const pages = Math.max(1, Math.ceil(total / pageSize));
-    return <div className="workflow-asset-groups"><Input allowClear size="small" className="mb-2 w-full" value={keyword} onChange={(event) => setKeyword(event.target.value)} prefix={<Search className="size-3.5 text-foreground/35" />} placeholder="搜索资产名称" aria-label="搜索镜头资产" /><Select size="small" className="mb-2 w-full" value={category} options={[{ value: "all", label: `全部资产（${Object.values(assetsQuery.data?.categoryCounts || {}).reduce((sum, count) => sum + count, 0)}）` }, ...Object.entries(assetsQuery.data?.categoryCounts || {}).filter(([, count]) => count > 0).map(([value, count]) => ({ value, label: `${assetCategoryLabel(value)}（${count}）` }))]} onChange={(value) => { setCategory(value); setPage(1); }} />{assetsQuery.isLoading ? <div className="py-6 text-center text-xs text-foreground/45">正在读取资产…</div> : groups.length ? groups.map(([groupCategory, assets]) => <section key={groupCategory}><h3>{assetCategoryLabel(groupCategory)} <span>({assets.length})</span></h3><div className="workflow-asset-list">{assets.map((asset) => { const reference = asset.primaryVersionId ? referenceByVersionId.get(asset.primaryVersionId) : undefined; const active = Boolean(reference); const previewUrl = assetPreviewUrl(asset); return <button key={asset.id} type="button" className={`workflow-asset-row ${active ? "is-active" : ""}`} disabled={changing || !asset.primaryVersionId} aria-pressed={active} onClick={() => onToggle(asset, reference)}><span className="workflow-asset-thumb">{previewUrl ? <img src={previewUrl} alt="" loading="lazy" /> : asset.category === "character" ? <UsersRound /> : asset.mediaType === "image" ? <ImageIcon /> : <Box />}</span><span className="min-w-0 flex-1"><strong>{asset.title}</strong><small>{active ? "已绑定 · 点击取消" : `${assetCategoryLabel(asset.category)} · v${Math.max(1, asset.versionCount)}`}</small></span>{active ? <span className="workflow-bound-dot" /> : null}</button>; })}</div></section>) : <EmptyState size="compact" title={debouncedKeyword ? "没有找到匹配资产" : "项目还没有资产"} />}{total > pageSize ? <div className="mt-3 flex items-center justify-between border-t border-border/60 pt-2 text-[var(--fs-micro)] text-foreground/45"><span>{page}/{pages} · 共 {total} 项</span><span className="flex gap-1"><Button type="text" size="small" icon={<ChevronLeft className="size-3.5" />} disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))} /><Button type="text" size="small" icon={<ChevronRight className="size-3.5" />} disabled={page >= pages} onClick={() => setPage((value) => Math.min(pages, value + 1))} /></span></div> : null}</div>;
+    return <div className="workflow-asset-groups"><Input allowClear size="small" className="mb-2 w-full" value={keyword} onChange={(event) => setKeyword(event.target.value)} prefix={<Search className="size-3.5 text-foreground/35" />} placeholder="搜索资产名称" aria-label="搜索镜头资产" /><Select size="small" className="mb-2 w-full" value={category} options={[{ value: "all", label: `全部资产（${Object.values(assetsQuery.data?.categoryCounts || {}).reduce((sum, count) => sum + count, 0)}）` }, ...Object.entries(assetsQuery.data?.categoryCounts || {}).filter(([, count]) => count > 0).map(([value, count]) => ({ value, label: `${assetCategoryLabel(value)}（${count}）` }))]} onChange={(value) => { setCategory(value); setPage(1); }} />{assetsQuery.isLoading ? <div className="py-6 text-center text-xs text-foreground/45">正在读取资产…</div> : groups.length ? groups.map(([groupCategory, assets]) => <section key={groupCategory}><h3>{assetCategoryLabel(groupCategory)} <span>({assets.length})</span></h3><div className="workflow-asset-list">{assets.map((asset) => <ProductionAssetRow key={asset.id} projectId={detail.project.id} asset={asset} reference={asset.primaryVersionId ? referenceByVersionId.get(asset.primaryVersionId) : undefined} changing={changing} onToggle={onToggle} preview={assetPreviewUrl(asset)} />)}</div></section>) : <EmptyState size="compact" title={debouncedKeyword ? "没有找到匹配资产" : "项目还没有资产"} />}{total > pageSize ? <div className="mt-3 flex items-center justify-between border-t border-border/60 pt-2 text-[var(--fs-micro)] text-foreground/45"><span>{page}/{pages} · 共 {total} 项</span><span className="flex gap-1"><Button type="text" size="small" icon={<ChevronLeft className="size-3.5" />} disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))} /><Button type="text" size="small" icon={<ChevronRight className="size-3.5" />} disabled={page >= pages} onClick={() => setPage((value) => Math.min(pages, value + 1))} /></span></div> : null}</div>;
 }
 
 function ShotAssetMentionTextarea({ value = "", onChange = () => undefined, references, variant = "motion" }: { value?: string; onChange?: (value: string) => void; references: ReturnType<typeof buildShotAssetReferenceContext>["mentionReferences"]; variant?: "scene" | "motion" }) {
@@ -620,12 +644,16 @@ function ShotAssetMentionTextarea({ value = "", onChange = () => undefined, refe
     );
 }
 
-function EpisodeLibrary({ detail, activeUnitId, projectId, activeStage }: { detail: ProjectDetail; activeUnitId: string; projectId: string; activeStage: ShortDramaWorkflowStage }) {
-    return <div className="workflow-simple-list">{detail.units.slice().sort((left, right) => left.position - right.position).map((unit, index) => <Link key={unit.id} to={`/projects/${projectId}/workflow/${unit.id}/${activeStage}`} className={unit.id === activeUnitId ? "is-active" : ""}><span>{String(index + 1).padStart(2, "0")}</span><strong>{unit.title}</strong></Link>)}</div>;
+function EpisodeLibrary({ detail, activeUnitId, projectId, activeStage, onNavigate }: { detail: ProjectDetail; activeUnitId: string; projectId: string; activeStage: ShortDramaWorkflowStage; onNavigate: (url: string) => void }) {
+    return <div className="workflow-simple-list">{detail.units.slice().sort((left, right) => left.position - right.position).map((unit, index) => <Link key={unit.id} to={`/projects/${projectId}/workflow/${unit.id}/${activeStage}`} className={unit.id === activeUnitId ? "is-active" : ""} onClick={event => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        if (unit.id !== activeUnitId) onNavigate(`/projects/${projectId}/workflow/${unit.id}/${activeStage}`);
+    }}><span>{String(index + 1).padStart(2, "0")}</span><strong>{unit.title}</strong></Link>)}</div>;
 }
 
-function ShotLibrary({ detail, shots, selectedShotId, onSelectShot }: { detail: ProjectDetail; shots: ProjectShot[]; selectedShotId: string; onSelectShot: (id: string) => void }) {
-    return <div className="workflow-simple-list">{shots.map((shot, index) => { const video = currentArtifact(detail, shot.id, "video"); return <button key={shot.id} type="button" className={shot.id === selectedShotId ? "is-active" : ""} onClick={() => onSelectShot(shot.id)}><span>{formatShotOrdinal(index)}</span><span className="min-w-0 flex-1"><strong>{customShotTitle(shot.title, index) || "未命名"}</strong><small>{formatDuration(shot.durationMs)}</small></span><ArtifactStatus artifact={video} compact /></button>; })}</div>;
+function ShotLibrary({ detail, shots, selectedShotId, onSelectShot, moving, onMove }: { detail: ProjectDetail; shots: ProjectShot[]; selectedShotId: string; onSelectShot: (id: string) => void; moving: boolean; onMove: (index: number, offset: number) => void }) {
+    return <div className="workflow-simple-list">{shots.map((shot, index) => { const video = currentArtifact(detail, shot.id, "video"); return <div key={shot.id} className="flex items-center gap-1"><button type="button" className={`min-w-0 flex-1 ${shot.id === selectedShotId ? "is-active" : ""}`} onClick={() => onSelectShot(shot.id)}><span>{formatShotOrdinal(index)}</span><span className="min-w-0 flex-1"><strong>{customShotTitle(shot.title, index) || "未命名"}</strong><small>{formatDuration(shot.durationMs)}</small></span><ArtifactStatus artifact={video} compact /></button><span className="flex flex-col"><Button type="text" size="small" icon={<ArrowUp className="size-3.5" />} disabled={moving || index === 0} onClick={() => onMove(index, -1)} aria-label={`上移${shot.title}`} title="上移镜头" /><Button type="text" size="small" icon={<ArrowDown className="size-3.5" />} disabled={moving || index === shots.length - 1} onClick={() => onMove(index, 1)} aria-label={`下移${shot.title}`} title="下移镜头" /></span></div>; })}</div>;
 }
 
 function BoundAssets({ detail, shotId, changing, onUnlink }: { detail: ProjectDetail; shotId: string; changing: boolean; onUnlink: (reference: ShotAssetReference) => void }) {
@@ -685,14 +713,12 @@ function ShotTimeline({ activeStage, detail, shots, selectedShotId, submittingSh
     const artifactType = artifactTypeForStage(activeStage);
     const latestTaskByShotId = useMemo(() => {
         const tasks = new Map<string, GenerationTask>();
-        for (const task of detail.tasks || []) {
-            const shotId = task.clientContext?.shotId;
-            if (!shotId || task.clientContext?.artifactType !== artifactType) continue;
-            const current = tasks.get(shotId);
-            if (!current || task.updatedAt > current.updatedAt) tasks.set(shotId, task);
+        for (const shot of shots) {
+            const task = latestWorkflowShotTask(detail.tasks || [], shot.id, artifactType);
+            if (task) tasks.set(shot.id, task);
         }
         return tasks;
-    }, [artifactType, detail.tasks]);
+    }, [artifactType, detail.tasks, shots]);
     return <section className="workflow-shot-timeline"><header><div><strong>{detail.units.find((item) => item.id === shots[0]?.unitId)?.title || "本集"}</strong><span>{shots.length} 镜 · 总时长 {formatDuration(shots.reduce((total, item) => total + item.durationMs, 0))}</span></div><div className="flex items-center gap-1 text-[var(--fs-micro)] text-foreground/40"><List className="size-3.5" /> 共 {shots.length} 镜</div></header><div className="workflow-shot-track thin-scrollbar">{shots.map((shot, index) => <TimelineShot key={shot.id} artifactType={artifactType} detail={detail} shot={shot} task={latestTaskByShotId.get(shot.id)} submitting={submittingShotIds.has(shot.id)} index={index} selected={shot.id === selectedShotId} onSelect={() => onSelectShot(shot.id)} />)}<button type="button" className="workflow-add-shot-card" disabled={addingShot} onClick={onAddShot}><Plus className="size-5" /><span>新增分镜</span></button></div></section>;
 }
 
@@ -705,23 +731,7 @@ function TimelineShot({ artifactType, detail, shot, task, submitting, index, sel
     const revision = currentRevision(detail, shot);
     const stageLabel = artifactType === "video" ? "镜头视频" : artifactType === "action_board" ? "动作预演" : "分镜画面";
     const cameraMeta = [revision?.shotSize, revision?.cameraMovement].filter(Boolean).join(" · ") || "等待补充镜头参数";
-    return <button type="button" className={`workflow-timeline-shot ${selected ? "is-active" : ""}`} onClick={onSelect}><span className="workflow-timeline-media">{preview?.resourceId && preview.type !== "video" ? <img src={resourceFileUrl(preview.resourceId)} alt="" loading="lazy" /> : <Film />}</span><span className="workflow-timeline-copy"><span className="workflow-timeline-heading"><strong>{formatShotOrdinal(index)}</strong><b>{formatDuration(shot.durationMs)}</b></span>{customShotTitle(shot.title, index) ? <em className="workflow-timeline-title">{customShotTitle(shot.title, index)}</em> : null}<small className="workflow-timeline-meta">{cameraMeta}</small><span className="workflow-timeline-status"><span>{stageLabel}{stateArtifact ? ` · v${stateArtifact.version}` : ""}</span><ArtifactStatus artifact={stateArtifact} taskStatus={submitting ? "queued" : task?.status} compact /></span></span></button>;
-}
-
-function revisionInput(values: ShotEditorValues): ShotRevisionInput {
-    return {
-        plotDescription: values.plotDescription,
-        action: values.action,
-        dialogue: values.dialogue,
-        shotSize: values.shotSize,
-        cameraAngle: values.cameraAngle,
-        cameraMovement: values.cameraMovement,
-        durationMs: Math.round(values.durationSeconds * 1000),
-        imagePrompt: values.imagePrompt,
-        videoPrompt: values.videoPrompt,
-        negativePrompt: values.negativePrompt,
-        continuityNotes: values.continuityNotes,
-    };
+    return <button type="button" className={`workflow-timeline-shot ${selected ? "is-active" : ""}`} onClick={onSelect}><span className="workflow-timeline-media">{preview?.resourceId && preview.type !== "video" ? <img src={resourceFileUrl(preview.resourceId)} alt="" loading="lazy" /> : <Film />}</span><span className="workflow-timeline-copy"><span className="workflow-timeline-heading"><strong>{formatShotOrdinal(index)}</strong><b>{formatDuration(shot.durationMs)}</b></span>{customShotTitle(shot.title, index) ? <em className="workflow-timeline-title">{customShotTitle(shot.title, index)}</em> : null}<small className="workflow-timeline-meta">{cameraMeta}</small><span className="workflow-timeline-status"><span>{stageLabel}{stateArtifact ? ` · v${stateArtifact.version}` : ""}</span><ArtifactStatus artifact={stateArtifact} task={task} submitting={submitting} compact /></span></span></button>;
 }
 
 async function downloadArtifact(artifact: ShotArtifact, shotTitle: string, onError: (content: string) => void) {

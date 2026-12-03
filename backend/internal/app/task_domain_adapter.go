@@ -31,6 +31,7 @@ func (s *Service) taskDependencies() localtask.Dependencies {
 		Secrets:                taskSecretsAdapter{s},
 		Media:                  taskMediaAdapter{s},
 		Projects:               taskProjectsAdapter{s},
+		Production:             s.projectDomain(),
 		Policy:                 taskPolicyAdapter{s},
 		Persist:                taskPersistAdapter{s},
 		Runtime:                taskRuntimeAdapter{s},

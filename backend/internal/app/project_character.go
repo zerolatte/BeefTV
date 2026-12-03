@@ -1,10 +1,7 @@
 package app
 
 import (
-	"encoding/json"
-	"errors"
 	"log"
-	"strings"
 
 	"infinite-canvas/backend/internal/model"
 	localproject "infinite-canvas/backend/internal/project"
@@ -21,66 +18,18 @@ type CharacterVoiceSummary = localproject.CharacterVoiceSummary
 type CharacterCardSummary = localproject.CharacterCardSummary
 type ProjectCharacterDetail = localproject.CharacterDetail
 
-type characterTurnaroundTaskInput struct {
-	Metadata struct {
-		Operation        string `json:"operation"`
-		CharacterAssetID string `json:"characterAssetId"`
-	} `json:"metadata"`
-}
-
-type characterTurnaroundTaskResult struct {
-	Images []struct {
-		ResourceID string `json:"resourceId"`
-	} `json:"images"`
-}
-
-// 三视图生成是强校验写路径：任务只有在资源已绑定到新角色版本后才能对外显示成功。
-func (s *Service) finalizeCharacterTurnaroundTask(task model.Task, result map[string]interface{}) (bool, error) {
-	if !strings.Contains(task.InputJSON, "character_turnaround") {
-		return false, nil
-	}
+func (s *Service) finalizeCharacterTurnaroundTask(task model.Task) (bool, error) {
 	decrypted, err := s.decryptTaskInputJSON(task.InputJSON)
 	if err != nil {
 		return false, err
 	}
-	var input characterTurnaroundTaskInput
-	if err := json.Unmarshal([]byte(decrypted), &input); err != nil {
-		return false, err
-	}
-	if input.Metadata.Operation != "character_turnaround" {
-		return false, nil
-	}
-	projectID := strings.TrimSpace(task.ProjectID)
-	assetID := strings.TrimSpace(input.Metadata.CharacterAssetID)
-	if projectID == "" || assetID == "" {
-		return false, errors.New("三视图任务缺少项目或角色标识")
-	}
-	encodedResult, err := json.Marshal(result)
+	s.characterTaskMu.Lock()
+	defer s.characterTaskMu.Unlock()
+	outputs, err := s.generationDeliverer().LoadedOutputs(task.ID)
 	if err != nil {
 		return false, err
 	}
-	var output characterTurnaroundTaskResult
-	if err := json.Unmarshal(encodedResult, &output); err != nil {
-		return false, err
-	}
-	if len(output.Images) == 0 || strings.TrimSpace(output.Images[0].ResourceID) == "" {
-		return false, errors.New("三视图任务没有返回已持久化的图片资源")
-	}
-
-	s.characterTaskMu.Lock()
-	defer s.characterTaskMu.Unlock()
-	bound, err := s.projectDomain().CharacterTurnaroundBound(task.ID)
-	if err != nil || bound {
-		return false, err
-	}
-	resourceID := strings.TrimSpace(output.Images[0].ResourceID)
-	if err := s.projectDomain().BindCharacterTurnaround(task.UserID, projectID, assetID, task.ID, resourceID, task.Prompt); err != nil {
-		if bound, checkErr := s.projectDomain().CharacterTurnaroundBound(task.ID); checkErr == nil && bound {
-			return false, nil
-		}
-		return false, err
-	}
-	return true, nil
+	return s.projectDomain().FinalizeCharacterTurnaroundTask(task, decrypted, outputs)
 }
 
 // reconcileCharacterTurnaroundTasks restores unbound turnaround cards for an
@@ -93,12 +42,7 @@ func (s *Service) reconcileCharacterTurnaroundTasks(userID string, projectID str
 	}
 	recovered := false
 	for _, task := range tasks {
-		var result map[string]interface{}
-		if err := json.Unmarshal([]byte(task.ResultJSON), &result); err != nil {
-			log.Printf("restore character turnaround result failed: user=%s project=%s task=%s error=%v", userID, projectID, task.ID, err)
-			continue
-		}
-		applied, err := s.finalizeCharacterTurnaroundTask(task, result)
+		applied, err := s.finalizeCharacterTurnaroundTask(task)
 		if err != nil {
 			log.Printf("restore character turnaround task failed: user=%s project=%s task=%s error=%v", userID, projectID, task.ID, err)
 			continue

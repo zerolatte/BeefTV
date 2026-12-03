@@ -7,6 +7,7 @@ import (
 
 	"infinite-canvas/backend/internal/assets"
 	"infinite-canvas/backend/internal/model"
+	localtask "infinite-canvas/backend/internal/task"
 )
 
 func (s *Service) RegisterTaskOutputFromTask(task model.Task, decryptedInputJSON string) error {
@@ -96,19 +97,37 @@ func (s *Service) RegisterTaskOutputFromTask(task model.Task, decryptedInputJSON
 	if projectID == "" {
 		return errors.New("任务未提供短剧项目 ID，无法登记产物")
 	}
-	if strings.TrimSpace(input.ResourceID) != "" && strings.TrimSpace(input.AssetVersionID) == "" && strings.TrimSpace(input.ShotID) != "" {
-		assetVersionID, assetErr := s.EnsureGeneratedProjectAsset(task.UserID, projectID, task.ID, input.ShotID, input.ResourceID, input.MediaType, task.Prompt)
-		if assetErr != nil {
-			return assetErr
-		}
-		input.AssetVersionID = assetVersionID
+	outputs, err := s.productionTaskOutputs(task)
+	if err != nil {
+		return err
 	}
-	_, err := s.RegisterTaskOutput(task.UserID, projectID, input.WorkflowStepID, RegisterTaskOutputRequest{
-		TaskID: task.ID, CanvasID: input.CanvasID, UnitID: input.UnitID, ShotID: input.ShotID, ShotRevisionID: input.ShotRevisionID,
-		ArtifactType: input.ArtifactType, AssetVersionID: input.AssetVersionID, ResourceID: input.ResourceID, MediaType: input.MediaType,
-		Role: input.Role, MetadataJSON: input.MetadataJSON, OutputJSON: task.ResultJSON,
-	})
-	return err
+	if len(outputs) == 0 {
+		return errors.New("任务尚无权威输出，请恢复原任务结果")
+	}
+	var pending error
+	for _, output := range outputs {
+		if output.ResourceID == "" || output.MaterializationErrorCode != "" {
+			pending = errors.New("部分原任务产物尚未完成取回，已保留可用候选，请继续取回原任务后同步")
+			continue
+		}
+		versionID := input.AssetVersionID
+		if versionID == "" && input.ShotID != "" {
+			var err error
+			versionID, err = s.EnsureGeneratedProjectAsset(task.UserID, projectID, task.ID, input.ShotID, output.ResourceID, output.MediaType, task.Prompt)
+			if err != nil {
+				return err
+			}
+		}
+		_, err := s.RegisterTaskOutput(task.UserID, projectID, input.WorkflowStepID, RegisterTaskOutputRequest{
+			TaskID: task.ID, CanvasID: input.CanvasID, UnitID: input.UnitID, ShotID: input.ShotID, ShotRevisionID: input.ShotRevisionID,
+			ArtifactType: input.ArtifactType, AssetVersionID: versionID, ResourceID: output.ResourceID, MediaType: output.MediaType,
+			Role: localtask.OutputRole(output.OutputIndex), MetadataJSON: input.MetadataJSON, OutputJSON: task.ResultJSON,
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return pending
 }
 
 func CanonicalTaskOutputResource(resultJSON string, taskType string) (string, string) {

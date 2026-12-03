@@ -379,10 +379,19 @@ func CompletionInputJSON(task model.Task, resultJSON []byte, decryptInput func(s
 
 func OutcomeFactsForTasks(repo *repository.Repository, tasks []model.Task, stageRequestNotSent string) map[string]OutcomeFacts {
 	ids := make([]string, 0, len(tasks))
+	characterIDs := make([]string, 0)
 	for _, task := range tasks {
 		if task.Status != model.TaskStatusQueued && task.Status != model.TaskStatusRunning && task.Status != model.TaskStatusSucceeded {
 			ids = append(ids, task.ID)
 		}
+		if _, turnaround := CharacterTurnaroundAssetID(task.InputJSON); turnaround && task.Status == model.TaskStatusSucceeded {
+			characterIDs = append(characterIDs, task.ID)
+		}
+	}
+	representations, characterErr := repo.AssetRepresentationsForTasks(characterIDs)
+	characterRepresentations := make(map[string][]model.AssetRepresentation)
+	for _, representation := range representations {
+		characterRepresentations[representation.TaskID] = append(characterRepresentations[representation.TaskID], representation)
 	}
 	evidence, err := repo.ImageRecoveryEvidence(ids)
 	var settlements map[string]model.CreditReservation
@@ -393,6 +402,9 @@ func OutcomeFactsForTasks(repo *repository.Repository, tasks []model.Task, stage
 	facts := make(map[string]OutcomeFacts, len(tasks))
 	for _, task := range tasks {
 		f := OutcomeFacts{Unreadable: err != nil || creditErr != nil, RequestNotSent: task.Stage == stageRequestNotSent}
+		if _, turnaround := CharacterTurnaroundAssetID(task.InputJSON); turnaround && task.Status == model.TaskStatusSucceeded {
+			f.CharacterBindingPending = characterErr != nil || !CharacterTurnaroundBindingComplete(characterRepresentations[task.ID])
+		}
 		if reservation, ok := settlements[task.ID]; ok {
 			f.CreditFinalized = reservation.State == "settled"
 			f.CreditCharged = reservation.Charged > 0

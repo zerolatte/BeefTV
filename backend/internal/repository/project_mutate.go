@@ -66,7 +66,7 @@ type WorkflowProgressPlan struct {
 func (r *Repository) CreateProjectWithWorkflow(project *model.Project, instance *model.WorkflowInstance, steps []model.WorkflowStepInstance) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Create(project).Error; err != nil {
-			return err
+			return projectWriteError(err)
 		}
 		if instance == nil {
 			return nil
@@ -149,7 +149,7 @@ func (r *Repository) UpdateProjectCAS(userID string, expectedRevision int64, pro
 			"status": project.Status, "revision": expectedRevision + 1, "updated_at": project.UpdatedAt,
 		})
 		if result.Error != nil {
-			return result.Error
+			return projectWriteError(result.Error)
 		}
 		if result.RowsAffected != 1 {
 			return ErrProjectRevisionConflict
@@ -230,6 +230,9 @@ func (r *Repository) UpdateProjectUnitActive(userID string, expectedRevision int
 func (r *Repository) DeleteProjectUnitActive(userID, projectID, id string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := requireActiveProjectTx(tx, userID, projectID); err != nil {
+			return err
+		}
+		if err := guardProductionShotsTx(tx, projectID, id, ""); err != nil {
 			return err
 		}
 		if err := tx.Where("project_id = ? AND unit_id = ?", projectID, id).Delete(&model.CanvasUnitLink{}).Error; err != nil {
@@ -532,7 +535,16 @@ func (r *Repository) RegisterWorkflowTaskOutputActive(userID, projectID, stepID,
 			if applyErr != nil {
 				return applyErr
 			}
-			if existingLink != nil {
+			if plan.Artifact != nil {
+				var count int64
+				if err := tx.Model(&model.ShotArtifact{}).Where("task_id = ? AND shot_id = ? AND type = ? AND resource_id = ?", plan.Artifact.TaskID, plan.Artifact.ShotID, plan.Artifact.Type, plan.Artifact.ResourceID).Count(&count).Error; err != nil {
+					return err
+				}
+				if count > 0 {
+					return nil
+				}
+			}
+			if existingLink != nil && plan.Artifact == nil {
 				stored = step
 				return nil
 			}
@@ -643,7 +655,12 @@ func persistWorkflowTaskOutputRecordsTx(tx *gorm.DB, records WorkflowTaskOutputR
 	if records.Link == nil {
 		return gorm.ErrInvalidData
 	}
-	if err := tx.Create(records.Link).Error; err != nil {
+	var storedLink model.WorkflowStepTask
+	if err := tx.Where("workflow_step_id = ? AND task_id = ?", records.Link.WorkflowStepID, records.Link.TaskID).First(&storedLink).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		if err := tx.Create(records.Link).Error; err != nil {
+			return err
+		}
+	} else if err != nil {
 		return err
 	}
 	if records.Representation != nil {
@@ -676,7 +693,7 @@ func persistWorkflowTaskOutputRecordsTx(tx *gorm.DB, records WorkflowTaskOutputR
 		return nil
 	}
 	var existing model.ShotArtifact
-	if err := tx.Where("task_id = ? AND shot_id = ? AND type = ?", artifact.TaskID, artifact.ShotID, artifact.Type).First(&existing).Error; err == nil {
+	if err := tx.Where("task_id = ? AND shot_id = ? AND type = ? AND resource_id = ?", artifact.TaskID, artifact.ShotID, artifact.Type, artifact.ResourceID).First(&existing).Error; err == nil {
 		return nil
 	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err

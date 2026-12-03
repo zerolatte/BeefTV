@@ -45,9 +45,18 @@ func (r *Repository) UnboundCharacterTurnaroundTasks(userID string, projectID st
 	var tasks []model.Task
 	err := r.db.Where("user_id = ? AND project_id = ? AND status = ? AND type = ?", userID, projectID, model.TaskStatusSucceeded, "canvas_image").
 		Where("input_json LIKE ?", "%character_turnaround%").
-		Where("NOT EXISTS (SELECT 1 FROM asset_representations WHERE asset_representations.task_id = tasks.id)").
+		Where("NOT EXISTS (SELECT 1 FROM asset_representations WHERE asset_representations.task_id = tasks.id AND role IN ('primary', 'turnaround_sheet') AND resource_id <> '' GROUP BY asset_version_id HAVING COUNT(DISTINCT role) = 2)").
 		Order("created_at asc").Limit(100).Find(&tasks).Error
 	return tasks, err
+}
+
+func (r *Repository) AssetRepresentationsForTasks(taskIDs []string) ([]model.AssetRepresentation, error) {
+	if len(taskIDs) == 0 {
+		return nil, nil
+	}
+	var rows []model.AssetRepresentation
+	err := r.db.Where("task_id IN ?", taskIDs).Find(&rows).Error
+	return rows, err
 }
 
 func (r *Repository) CharacterVoiceBinding(assetVersionID string) (*model.CharacterVoiceBinding, error) {

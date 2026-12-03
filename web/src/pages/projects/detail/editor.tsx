@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { UnitDelivery } from "./unit-delivery";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
     AlertTriangle,
     Check,
@@ -10,9 +11,7 @@ import {
     PanelRightClose,
     PanelRightOpen,
     Redo2,
-    Sparkles,
     Undo2,
-    X,
 } from "lucide-react";
 
 import type { ProjectAsset, ProjectDetail, ShotArtifact } from "@/services/api/projects";
@@ -20,26 +19,14 @@ import { linkProjectAsset, listProjectAssets } from "@/services/api/projects";
 import { useEditorSlots, type EditorSlotRegistration } from "@/lib/plugins/editor-slot-registry";
 import { pluginMayRenderEditorSlot } from "@/lib/plugins/plugin-permission-check";
 import { EditorStoreProvider } from "@/components/editor/editor-context";
-import { createEditorStore } from "@/stores/editor/editor-store";
+import { useUnitEditor } from "./use-unit-editor";
+import { UnitEditorActions } from "./unit-editor-actions";
+import { Alert, App, Button, Select } from "antd";
+import { useNavigate } from "react-router";
 import { registerDesktopUpdatePreparation } from "@/services/desktop-update-preparation";
-import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { getActiveUserScope } from "@/lib/user-scope";
-import { normalizeTimelineProject } from "@/lib/timeline/timeline-tracks";
 import { formatTimelineTime } from "@/lib/timeline/timeline-view";
 import { useEditorStoreContext } from "@/components/editor/editor-context";
-import type { TimelineProject } from "@/types/timeline";
-
-const EDITOR_TIMELINE_KEY = "editor-timeline";
-
-/**
- * 为尚未产生本地时间线的项目建立一个可编辑的初始时间线。
- * 该时间线只写入当前用户与项目作用域的本地存储，不代表服务端已有成片数据。
- */
-function createEmptyEditorTimeline(): TimelineProject {
-    // 没有真实素材时返回空时间线，避免把不存在的 demo node 当成可剪辑资产。
-    // 用户添加素材后由编辑器命令创建轨道和片段；空项目不应被伪造为已有成片。
-    return normalizeTimelineProject({ version: 2, tracks: [], clips: [], durationMs: 0 });
-}
 
 /** 插槽堆叠：只渲染通过权限检查的插件贡献；无可用插件时显示明确的缺失能力提示。
  *  缺权限插件不渲染，改为一行诊断提示；无贡献时显示空态（停用插件可见）。 */
@@ -122,14 +109,12 @@ function EditorTopBar({
     onExport,
     isFullscreen,
     onToggleFullscreen,
-    aiOpen,
-    onToggleAi,
+    loadError,
 }: {
     onExport: () => void;
     isFullscreen: boolean;
     onToggleFullscreen: () => void;
-    aiOpen: boolean;
-    onToggleAi: () => void;
+    loadError: string;
 }) {
     const { project, history, isDirty, saving, saveError, undo, redo } = useEditorStoreContext();
     const canUndo = (history?.undoStack.length ?? 0) > 0;
@@ -159,31 +144,17 @@ function EditorTopBar({
             </button>
             <div className="flex-1" />
             <div className="flex items-center gap-1.5">
-                <span className="grid size-8 place-items-center" title={saveError ?? (saving ? "保存中" : isDirty ? "有未保存的更改" : "已保存")}>
-                    {saveError ? (
+                <span className="grid size-8 place-items-center" title={loadError || saveError || (!project ? "正在读取" : saving ? "保存中" : isDirty ? "有未保存的更改" : "已与服务端同步")}>
+                    {loadError ? <AlertTriangle className="size-4 text-[var(--director-danger)]" aria-label="读取失败" /> : !project ? <Loader2 className="size-4 animate-spin" aria-label="正在读取" /> : saveError ? (
                         <AlertTriangle className="size-4 text-[var(--director-danger)]" aria-label="保存失败" />
                     ) : saving ? (
                         <Loader2 className="size-4 animate-spin text-[var(--director-dock-fg)]" aria-label="保存中" />
                     ) : isDirty ? (
                         <CircleDot className="size-3.5 text-[var(--director-warning)]" aria-label="未保存" />
                     ) : (
-                        <Check className="size-4 text-[var(--director-success)]" aria-label="已保存" />
+                        <Check className="size-4 text-[var(--director-success)]" aria-label="已保存到服务端" />
                     )}
                 </span>
-                <button
-                    type="button"
-                    aria-label="AI 剪辑助手"
-                    aria-pressed={aiOpen}
-                    title="AI 剪辑助手（编辑意图转时间线指令）"
-                    onClick={onToggleAi}
-                    className={`grid size-8 place-items-center rounded-md transition-colors ${
-                        aiOpen
-                            ? "bg-[var(--director-dock-active-surface)] text-[var(--director-dock-fg-strong)]"
-                            : "text-[var(--director-dock-fg)] hover:bg-[var(--director-control-hover)]"
-                    }`}
-                >
-                    <Sparkles className="size-4" />
-                </button>
                 <button
                     type="button"
                     aria-label={isFullscreen ? "退出全屏" : "全屏编辑"}
@@ -226,34 +197,24 @@ function EditorStatusBar({ projectName }: { projectName: string }) {
     );
 }
 
-export default function ProjectEditorView({ detail }: { detail: ProjectDetail }) {
-    // 插槽注册（全部 8 种始终注册；左/右栏 Tab 决定当前渲染哪个）。
+export default function ProjectEditorView({ detail, unitId }: { detail: ProjectDetail; unitId: string }) {
+    const navigate = useNavigate();
+    const { message } = App.useApp();
+    // 项目剪辑使用五个基础面板；导出固定走本集交付，不暴露通用执行器。
     const previewSlots = useEditorSlots("preview-renderer");
     const timelineSlots = useEditorSlots("timeline-panel");
     const assetSlots = useEditorSlots("asset-ingest");
-    const transcriptionSlots = useEditorSlots("transcription-provider");
     const inspectorSlots = useEditorSlots("inspector");
     const subtitleSlots = useEditorSlots("subtitle-tool");
-    const exportSlots = useEditorSlots("export-renderer");
-    const aiSlots = useEditorSlots("ai-assistant");
 
-    const [leftTab, setLeftTab] = useState("asset");
+
     const [rightTab, setRightTab] = useState("inspector");
 
     const [rightCollapsed, setRightCollapsed] = useState(false);
+    const [leftCollapsed, setLeftCollapsed] = useState(false);
     const [assets, setAssets] = useState<ProjectAsset[]>(detail.assets);
     const workbenchRef = useRef<HTMLDivElement | null>(null);
     const [isFullscreen, setIsFullscreen] = useState(false);
-    // AI 助手浮层由顶栏按钮打开，支持 Esc 和遮罩点击关闭，避免长期遮挡编辑区。
-    const [aiOpen, setAiOpen] = useState(false);
-    useEffect(() => {
-        if (!aiOpen) return;
-        const onKey = (e: KeyboardEvent) => {
-            if (e.key === "Escape") setAiOpen(false);
-        };
-        window.addEventListener("keydown", onKey);
-        return () => window.removeEventListener("keydown", onKey);
-    }, [aiOpen]);
 
     // 底部时间线高度（px）：分隔条拖拽调整（120–480）。
     const [timelineH, setTimelineH] = useState(240);
@@ -297,11 +258,16 @@ export default function ProjectEditorView({ detail }: { detail: ProjectDetail })
     }, []);
 
     const toggleFullscreen = () => {
+        if (!document.fullscreenEnabled) {
+            message.warning("当前浏览器不支持编辑器全屏，请使用窗口模式继续剪辑");
+            return;
+        }
         const operation = document.fullscreenElement
             ? document.exitFullscreen()
             : workbenchRef.current?.requestFullscreen();
         void operation?.catch((error) => {
             console.warn("切换编辑器全屏状态失败", { projectId, error });
+            message.warning("浏览器未允许切换全屏，请检查浏览器权限或使用窗口模式继续剪辑");
         });
     };
 
@@ -319,65 +285,25 @@ export default function ProjectEditorView({ detail }: { detail: ProjectDetail })
         };
     }, [assetOwnerKey, refreshAssets]);
 
-    const store = useMemo(
-        () =>
-            createEditorStore({
-                saveTimeline: async (project: TimelineProject) => {
-                    await localForageStorageForScope(scope).setItem(`${EDITOR_TIMELINE_KEY}:${projectId}`, JSON.stringify(project));
-                },
-            }),
-        [projectId, scope],
-    );
+    const { store, loadError, retry, draft, restoreDraft, importLegacy } = useUnitEditor(projectId, unitId, scope);
+    const currentSaveError = store(state => state.saveError);
 
     useEffect(() => {
         const unregister = registerDesktopUpdatePreparation(async () => {
             if (store.getState().inPreview) throw new Error("请先完成当前剪辑操作。");
             await store.getState().flushSave();
             const saved = store.getState();
-            // The editor records save failures in state rather than rejecting.
+            // 保存错误由状态承载，不能只依据异步调用完成就宣告保存成功。
             if (saved.isDirty || saved.saving || saved.saveError) throw new Error("剪辑内容尚未保存完成。");
         }, () => store.getState().hasActiveSave());
         return () => {
-            // Start the final write before unregistering so the update guard
-            // keeps observing it after this editor disappears.
+            // 先发起最后一次保存，让更新保护在编辑器卸载后仍能等待写入。
             void store.getState().flushSave().catch(error => {
                 console.error("编辑器卸载前保存时间线失败，待下次操作重试", { error });
             });
             unregister();
         };
     }, [store]);
-
-    // 进入编辑器时只加载当前用户和项目作用域的本地时间线；没有真实数据时保持空时间线，禁止注入虚构片段。
-    useEffect(() => {
-        let cancelled = false;
-        void (async () => {
-            try {
-                const storage = localForageStorageForScope(scope);
-                const raw = await storage.getItem(`${EDITOR_TIMELINE_KEY}:${projectId}`);
-                let loaded = createEmptyEditorTimeline();
-                if (raw) {
-                    try {
-                        loaded = normalizeTimelineProject(JSON.parse(raw));
-                    } catch (error) {
-                        // 本地历史数据属于读展示路径：坏记录不能阻塞编辑器启动，
-                        // 但必须记录项目和存储键，后续可按键清理或迁移，而不是把坏数据伪装成有效时间线。
-                        console.warn("读取编辑器本地时间线失败，已使用空时间线", {
-                            projectId,
-                            storageKey: `${EDITOR_TIMELINE_KEY}:${projectId}`,
-                            error,
-                        });
-                    }
-                }
-                if (!cancelled) store.getState().load(loaded);
-            } catch (error) {
-                // IndexedDB/localforage 不可用时不写入空时间线，避免覆盖可能仍可恢复的本地数据。
-                console.error("读取编辑器本地时间线存储失败，保留编辑器初始状态", { projectId, error });
-            }
-        })();
-        return () => {
-            cancelled = true;
-        };
-    }, [scope, projectId, store]);
 
     // 画布产物自动同步：detail.shotArtifacts 中当前采用(storyboard/action_board/
     // 分镜/导出成片，且 ready + 有资源)尚未作为素材进本项目时，自动
@@ -396,7 +322,7 @@ export default function ProjectEditorView({ detail }: { detail: ProjectDetail })
         .filter(
             (a): a is ShotArtifact & { resourceId: string } =>
                 a.selected &&
-                a.status === "ready" &&
+                !a.needsReview &&
                 !!a.resourceId &&
                 ["storyboard", "action_board", "start_frame", "end_frame", "video", "delivery"].includes(a.type),
         )
@@ -439,74 +365,38 @@ export default function ProjectEditorView({ detail }: { detail: ProjectDetail })
     return (
         <EditorStoreProvider store={store} host={{ projectId, assets, refreshAssets }}>
             <div ref={workbenchRef} className="editor-workbench relative flex h-full min-h-0 flex-col bg-[var(--director-workspace-bg)]">
+                <div className="flex flex-wrap items-center gap-2 p-2">
+                    <Select aria-label="当前剪辑集" value={unitId || undefined} options={detail.units.map(unit => ({ value: unit.id, label: unit.title }))} onChange={id => navigate(`/projects/${projectId}/editor/${id}`)} />
+                    <UnitEditorActions detail={detail} unitId={unitId} importLegacy={importLegacy} loadError={loadError} />
+                </div>
+                {loadError && <Alert type="error" message={loadError} action={<Button onClick={retry}>重新读取</Button>} />}
+                {currentSaveError && <Alert type="warning" message="保存未完成；可重试保存，或重新读取服务端后检查并恢复本地草稿。" action={<div className="flex flex-wrap gap-2"><Button onClick={() => void store.getState().flushSave()}>重试保存</Button><Button onClick={retry}>读取服务端版本</Button></div>} />}
+                {draft && <Alert type="warning" message="发现未保存到服务端的本地草稿，恢复将覆盖当前加载的剪辑" action={<Button onClick={restoreDraft}>恢复草稿</Button>} />}
                 <EditorTopBar
                     onExport={() => setRightTab("export")}
                     isFullscreen={isFullscreen}
                     onToggleFullscreen={toggleFullscreen}
-                    aiOpen={aiOpen}
-                    onToggleAi={() => setAiOpen((v) => !v)}
+                    loadError={loadError}
                 />
-                {/* AI 助手浮层：常驻挂载、随开关显隐，关闭再开保留会话与输入（状态在 SlotStack 内）。 */}
-                <div className={aiOpen ? "contents" : "hidden"}>
-                    <button
-                        type="button"
-                        aria-label="关闭 AI 助手"
-                        tabIndex={-1}
-                        className="fixed inset-0 z-30 cursor-default bg-transparent"
-                        onClick={() => setAiOpen(false)}
-                    />
-                    <div className="absolute right-2 top-14 z-40 flex h-[640px] max-h-[calc(100%-3.75rem)] w-[460px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-xl border border-[var(--director-sequencer-border)] bg-[var(--director-sequencer-surface)] shadow-[0_12px_40px_rgba(0,0,0,0.5)]">
-                        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--director-sequencer-border)] px-3">
-                            <Sparkles className="size-4 text-[var(--director-dock-fg)]/80" />
-                            <span className="text-xs font-medium text-[var(--director-dock-fg-strong)]">AI 剪辑助手</span>
-                            <span className="hidden truncate text-[10px] text-[var(--director-dock-fg)]/45 sm:inline">
-                                编辑意图 → 时间线指令（宿主校验）
-                            </span>
-                            <div className="flex-1" />
-                            <button
-                                type="button"
-                                aria-label="关闭"
-                                title="关闭（Esc）"
-                                onClick={() => setAiOpen(false)}
-                                className="grid size-7 place-items-center rounded-md text-[var(--director-dock-fg)] hover:bg-[var(--director-control-hover)]"
-                            >
-                                <X className="size-4" />
-                            </button>
-                        </div>
-                        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                            <SlotStack slots={aiSlots} emptyHint="AI 助手插件未加载。" />
-                        </div>
-                    </div>
-                </div>
-
-                <div className="flex min-h-0 flex-1 flex-col gap-2 p-2">
+                <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-2 lg:overflow-hidden">
                     {/* 上区：左栏 + 预览 + 右栏 */}
-                    <div className="flex min-h-0 flex-1 gap-2">
+                    <div className="flex shrink-0 flex-col gap-2 lg:min-h-0 lg:flex-1 lg:flex-row">
                         {/* 左栏：素材 / 转写（Tab 化） */}
-                        <aside className="flex h-full w-64 shrink-0 flex-col overflow-hidden rounded-xl bg-[var(--director-sequencer-surface)] shadow-[0_1px_2px_rgba(0,0,0,0.3)]">
-                            <PanelTabs
-                                tabs={[
-                                    { id: "asset", label: "素材" },
-                                    { id: "transcription", label: "转写" },
-                                ]}
-                                active={leftTab}
-                                onChange={setLeftTab}
-                            />
-                            {leftTab === "asset" ? (
-                                <SlotStack slots={assetSlots} emptyHint="素材库插件未加载。" />
-                            ) : (
-                                <SlotStack slots={transcriptionSlots} emptyHint="转写插件未加载。" />
-                            )}
+                        <aside className={`flex shrink-0 flex-col overflow-hidden rounded-xl bg-[var(--director-sequencer-surface)] ${leftCollapsed ? "h-9 lg:h-full lg:w-12" : "h-32 lg:h-full lg:w-64"}`}>
+                            <button type="button" aria-expanded={!leftCollapsed} className="shrink-0 px-3 py-2 text-sm" onClick={() => setLeftCollapsed(value => !value)}>素材</button>
+                            {!leftCollapsed &&
+                            <SlotStack slots={assetSlots} emptyHint="素材库插件未加载。" />
+                            }
                         </aside>
 
                         {/* 中栏：预览（占满剩余高度） */}
-                        <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-[var(--director-sequencer-surface)] shadow-[0_1px_2px_rgba(0,0,0,0.3)]">
+                        <main aria-label="剪辑画面预览" className="flex min-h-60 min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-[var(--director-sequencer-surface)] lg:min-h-0">
                             <SlotStack slots={previewSlots} emptyHint="预览插件未加载。" />
                         </main>
 
                         {/* 右栏：检查 / 字幕 / 导出（Tab 化，可折叠为窄条；AI 助手已移至顶栏浮层） */}
                         {rightCollapsed ? (
-                            <aside className="flex h-full w-9 shrink-0 flex-col items-center overflow-hidden rounded-xl bg-[var(--director-sequencer-surface)] shadow-[0_1px_2px_rgba(0,0,0,0.3)]">
+                            <aside className="flex h-9 shrink-0 flex-col items-center overflow-hidden rounded-xl bg-[var(--director-sequencer-surface)] lg:h-full lg:w-9">
                                 <button
                                     type="button"
                                     aria-label="展开检查器"
@@ -518,7 +408,7 @@ export default function ProjectEditorView({ detail }: { detail: ProjectDetail })
                                 </button>
                             </aside>
                         ) : (
-                            <aside className="flex h-full w-80 shrink-0 flex-col overflow-hidden rounded-xl bg-[var(--director-sequencer-surface)] shadow-[0_1px_2px_rgba(0,0,0,0.3)]">
+                            <aside className="flex h-64 shrink-0 flex-col overflow-hidden rounded-xl bg-[var(--director-sequencer-surface)] shadow-[0_1px_2px_rgba(0,0,0,0.3)] lg:h-full lg:w-80">
                                 <PanelTabs
                                     tabs={[
                                         { id: "inspector", label: "检查" },
@@ -544,7 +434,7 @@ export default function ProjectEditorView({ detail }: { detail: ProjectDetail })
                                 ) : rightTab === "subtitle" ? (
                                     <SlotStack slots={subtitleSlots} emptyHint="字幕工具插件未加载。" />
                                 ) : (
-                                    <SlotStack slots={exportSlots} emptyHint="导出插件未加载。" />
+                                    <UnitDelivery projectId={projectId} unitId={unitId} />
                                 )}
                             </aside>
                         )}

@@ -4,6 +4,8 @@ import { getRegisteredPlugin, listRegisteredPlugins } from "@/lib/plugins/plugin
 import type { BeefTVPluginHost, PluginManifest, PluginManifestV2 } from "@/lib/plugins/plugin-types";
 import { disposePluginContributions } from "@/lib/plugins/slot-registry";
 import { localWorkspaceConfig } from "@/lib/user-session";
+import { isPlatformWorkspaceMode } from "@/services/workspace-mode";
+import { EDITOR_SHELL_PLUGIN_ID, syncBuiltinEditorSlots } from "./builtin/editor/editor-shell";
 import { reportPluginLoadError, type BackendPlugin } from "@/services/api/plugins";
 import { getCanonicalModelConfig, mutateModelConfig } from "@/services/model-config-repository";
 import { useConfigStore } from "@/stores/use-config-store";
@@ -331,8 +333,9 @@ export function activateRegisteredSetupSync(pluginId: string): boolean {
 export function syncActiveClientPlugins(changedPluginId?: string): void {
     const storeState = usePluginStore.getState();
     const installationsById = new Map(storeState.installations.map((inst) => [inst.manifest.id, inst]));
+    const platform = isPlatformWorkspaceMode();
 
-    if (changedPluginId) {
+    if (changedPluginId && !(platform && changedPluginId === EDITOR_SHELL_PLUGIN_ID)) {
         const inst = installationsById.get(changedPluginId);
         const localEnabled = inst ? inst.enabled : false;
         if (!isPluginEffectivelyEnabled(changedPluginId, localEnabled)) {
@@ -351,6 +354,10 @@ export function syncActiveClientPlugins(changedPluginId?: string): void {
     ]);
 
     for (const pluginId of allIds) {
+        if (platform && pluginId === EDITOR_SHELL_PLUGIN_ID) {
+            syncBuiltinEditorSlots(true);
+            continue;
+        }
         const plugin = registeredById.get(pluginId);
         const inst = installationsById.get(pluginId);
         const manifest = plugin?.manifest ?? inst?.manifest;

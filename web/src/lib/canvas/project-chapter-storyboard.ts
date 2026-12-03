@@ -1,16 +1,17 @@
 import { createCanvasNode, createStoryboardRow } from "@/lib/canvas/canvas-project-domain";
-import type { ProjectShot, ProjectUnit } from "@/services/api/projects";
+import type { ProjectShot, ProjectUnit, ShotRevision } from "@/services/api/projects";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type StoryboardData, type StoryboardRow } from "@/types/canvas";
 
 type ProjectChapterStoryboardInput = {
     unit: Pick<ProjectUnit, "id" | "title">;
     shots: ProjectShot[];
+    revisions?: ShotRevision[];
 };
 
 export function upsertProjectChapterStoryboard(
     nodes: CanvasNodeData[],
     connections: CanvasConnection[],
-    { unit, shots }: ProjectChapterStoryboardInput,
+    { unit, shots, revisions = [] }: ProjectChapterStoryboardInput,
 ) {
     const existing = nodes.find((node) => node.type === CanvasNodeType.Script && node.metadata?.chapterId === unit.id);
     const currentRows = new Map((existing?.metadata?.storyboard?.rows || []).map((row) => [row.id, row]));
@@ -18,7 +19,7 @@ export function upsertProjectChapterStoryboard(
         .filter((shot) => shot.unitId === unit.id)
         .slice()
         .sort((left, right) => left.position - right.position)
-        .map((shot, index) => projectShotRow(shot, index, currentRows));
+        .map((shot, index) => projectShotRow(shot, index, currentRows, revisions.find(revision => revision.id === shot.currentRevisionId)));
 
     const storyboard: StoryboardData = {
         rows,
@@ -51,7 +52,7 @@ export function upsertProjectChapterStoryboard(
     return { nodes: nextNodes, connections: nextConnections, scriptNodeId: scriptNode.id, rowCount: rows.length };
 }
 
-function projectShotRow(shot: ProjectShot, index: number, currentRows: Map<string, StoryboardRow>) {
+function projectShotRow(shot: ProjectShot, index: number, currentRows: Map<string, StoryboardRow>, revision?: ShotRevision) {
     const id = `project-shot:${shot.id}`;
     const current = currentRows.get(id);
     return createStoryboardRow(index + 1, {
@@ -60,6 +61,15 @@ function projectShotRow(shot: ProjectShot, index: number, currentRows: Map<strin
         shotNumber: index + 1,
         durationSeconds: Math.max(1, Math.round(shot.durationMs / 1000) || 1),
         plotDescription: shot.description.trim() || shot.title.trim(),
+        dialogue: revision?.dialogue || "",
+        imageGenerationPrompt: revision?.imagePrompt || shot.description,
+        videoMotionPrompt: revision?.videoPrompt || shot.description,
+        performanceBlocking: revision?.action || "",
+        shotSize: revision?.shotSize || "",
+        camera: revision?.cameraAngle || "",
+        motion: revision?.cameraMovement || "",
+        continuityOut: revision?.continuityNotes || "",
+        negativePrompt: revision?.negativePrompt || "",
         status: current?.status || "idle",
     });
 }

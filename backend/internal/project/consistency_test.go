@@ -1,6 +1,7 @@
 package project
 
 import (
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -43,7 +44,8 @@ func createSucceededTask(t *testing.T, db *gorm.DB, taskID, resourceID, projectI
 	if kind == "image" {
 		resource.MimeType = "image/png"
 	}
-	task := model.Task{ID: taskID, UserID: "user-1", ProjectID: projectID, Type: "canvas_" + kind, Status: model.TaskStatusSucceeded, ResultJSON: `{"ok":true}`, CreatedAt: now, UpdatedAt: now}
+	output, _ := json.Marshal(map[string]any{kind: map[string]any{"resourceId": resourceID, "storageKey": "resource:" + resourceID}})
+	task := model.Task{ID: taskID, UserID: "user-1", ProjectID: projectID, Type: "canvas_" + kind, Status: model.TaskStatusSucceeded, ResultJSON: string(output), CreatedAt: now, UpdatedAt: now}
 	for _, item := range []any{&resource, &task} {
 		if err := db.Create(item).Error; err != nil {
 			t.Fatal(err)
@@ -112,8 +114,8 @@ func TestTwoShotTaskOutputsOutOfOrderKeepRunningAndMonotonicRevision(t *testing.
 		t.Fatalf("artifacts = %d, want 2", len(artifacts))
 	}
 	for _, artifact := range artifacts {
-		if !artifact.Selected || artifact.Status != "ready" {
-			t.Fatalf("artifact %+v should be selected ready", artifact)
+		if artifact.Selected || artifact.Status != "ready" {
+			t.Fatalf("artifact %+v should remain an unapproved candidate", artifact)
 		}
 	}
 }

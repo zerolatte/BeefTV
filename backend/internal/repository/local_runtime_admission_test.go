@@ -50,7 +50,8 @@ func newAdmissionRepo(t *testing.T) (*Repository, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(
+	if err := db.AutoMigrate(&model.ProductionResourceReference{},
+		&model.Project{}, &model.Shot{}, &model.ShotRevision{},
 		&model.Task{}, &model.TaskLog{}, &model.Result{}, &model.TaskTextDelta{},
 		&model.Resource{}, &model.UserDailyUploadUsage{}, &model.UserUploadReservation{},
 		&model.Asset{}, &model.CanvasProject{},

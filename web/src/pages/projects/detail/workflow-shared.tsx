@@ -5,7 +5,8 @@ import { Link } from "react-router";
 import { StatusBadge } from "@/components/ui/base/badges";
 import { assetCategoryLabel as sharedAssetCategoryLabel } from "@/lib/asset-category";
 import type { ProjectDetail, ProjectShot, ShotArtifact, ShotRevision, WorkflowStep } from "@/services/api/projects";
-import type { TaskStatus } from "@/services/api/task-center";
+import type { GenerationTask } from "@/services/api/task-center";
+import { normalizeTaskOutcome, taskOutcomeCopy } from "@/lib/task-outcome";
 
 export type ShortDramaWorkflowStage = "story" | "assets" | "storyboard" | "previz" | "video" | "delivery";
 
@@ -40,14 +41,19 @@ export function MetricCard({ icon, label, value }: { icon: ReactNode; label: str
     return <div className="rounded-xl border border-border/70 bg-surface p-5"><div className="text-foreground/35">{icon}</div><div className="mt-4 text-2xl font-semibold">{value}</div><div className="mt-1 text-xs text-foreground/45">{label}</div></div>;
 }
 
-export function ArtifactStatus({ artifact, taskStatus }: { artifact?: ShotArtifact; taskStatus?: TaskStatus; compact?: boolean }) {
-    if (taskStatus === "queued" || taskStatus === "running" || (taskStatus === "succeeded" && !artifact)) {
-        return <StatusBadge variant="filled" tone="loading" label="生成中" />;
+export function ArtifactStatus({ artifact, task, submitting }: { artifact?: ShotArtifact; task?: GenerationTask; submitting?: boolean; compact?: boolean }) {
+    if (submitting) return <StatusBadge variant="filled" tone="loading" label="正在提交" />;
+    const outcome = normalizeTaskOutcome(task?.outcome);
+    if (outcome && outcome.phase !== "ready") {
+        const tone = outcome.phase === "failed" ? outcome.regenerate === "blocked" ? "warning" : "error" : "loading";
+        return <StatusBadge variant="filled" tone={tone} label={taskOutcomeCopy(outcome).badge} />;
     }
-    if (taskStatus === "failed") return <StatusBadge variant="filled" tone="error" label="生成失败" />;
+    if (task && !outcome) return <StatusBadge variant="filled" tone="neutral" label="等待任务状态" />;
+    if (outcome?.phase === "ready" && !artifact) return <StatusBadge variant="filled" tone="warning" label="待同步结果" />;
     if (!artifact) return <StatusBadge variant="filled" tone="neutral" label="待生成" />;
+    if (artifact.selected) return <StatusBadge variant="filled" tone={artifact.needsReview ? "warning" : "success"} label={artifact.needsReview ? "定稿待复核" : "已定稿"} />;
     const tone = artifact.status === "ready" ? "success" : artifact.status === "failed" ? "error" : artifact.status === "stale" ? "warning" : "loading";
-    const label = artifact.status === "ready" ? "已生成" : artifact.status === "failed" ? "生成失败" : artifact.status === "stale" ? "已过期" : "生成中";
+    const label = artifact.status === "ready" ? "候选" : artifact.status === "failed" ? "生成失败" : artifact.status === "stale" ? "已过期" : "生成中";
     return <StatusBadge variant="filled" tone={tone} label={label} />;
 }
 

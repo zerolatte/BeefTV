@@ -12,6 +12,7 @@ import { linkCanvasUnit, listProjectCanvases, unlinkCanvasProject, unlinkCanvasU
 import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 
 import { type ProjectDetailViewProps } from "./shared";
+import { LinkExistingCanvas } from "./link-existing-canvas";
 
 export default function ProjectCanvasesView({ detail, refreshProject }: ProjectDetailViewProps) {
     const { message } = App.useApp();
@@ -30,12 +31,12 @@ export default function ProjectCanvasesView({ detail, refreshProject }: ProjectD
     }, [canvasesQuery.data, page, pageSize]);
     const linkMutation = useMutation({
         mutationFn: ({ canvasId, unitId }: { canvasId: string; unitId: string }) => linkCanvasUnit(detail.project.id, { canvasId, unitId, role: "storyboard" }),
-        onSuccess: () => { setLinkingCanvasId(""); refreshProject(); message.success("画布已关联章节"); },
+        onSuccess: () => { setLinkingCanvasId(""); void canvasesQuery.refetch(); refreshProject(); message.success("画布已关联章节"); },
         onError: (error) => message.error(error instanceof Error ? error.message : "画布关联失败"),
     });
     const unlinkUnitMutation = useMutation({
         mutationFn: ({ canvasId, unitId }: { canvasId: string; unitId: string }) => unlinkCanvasUnit(detail.project.id, canvasId, unitId),
-        onSuccess: () => { refreshProject(); message.success("已解除章节关联"); },
+        onSuccess: () => { void canvasesQuery.refetch(); refreshProject(); message.success("已解除章节关联"); },
         onError: (error) => message.error(error instanceof Error ? error.message : "解除章节关联失败"),
     });
     const unlinkProjectMutation = useMutation({
@@ -43,6 +44,7 @@ export default function ProjectCanvasesView({ detail, refreshProject }: ProjectD
         onSuccess: (_, canvasId) => {
             // 服务端解除后立即同步本地画布归属，避免后续自动保存把旧关系重新写回。
             useCanvasStore.getState().updateProject(canvasId, { projectId: undefined });
+            void canvasesQuery.refetch();
             refreshProject();
             message.success("已解除项目关系，画布文档仍保留在创作画布中");
         },
@@ -58,6 +60,7 @@ export default function ProjectCanvasesView({ detail, refreshProject }: ProjectD
 
     return (
         <div>
+            <LinkExistingCanvas projectId={detail.project.id} units={detail.units} onLinked={() => { void canvasesQuery.refetch(); refreshProject(); }} />
             {canvasesQuery.isLoading ? <WorkspaceState icon="canvas" title="正在读取项目画布" description="按页加载画布摘要与章节关联。" /> : canvases.length ? (
                 <>
                 <div className="project-library-grid library-grid">
@@ -82,9 +85,11 @@ export default function ProjectCanvasesView({ detail, refreshProject }: ProjectD
                                         </div>
                                         <div className="mt-1.5 flex items-center gap-1.5">
                                             <Select size="small" className="min-w-0 flex-1" placeholder={unlinkedUnits.length ? "关联更多章节" : "全部章节已关联"} disabled={!unlinkedUnits.length} options={unlinkedUnits.map((unit) => ({ label: `${String(unit.position + 1).padStart(2, "0")} · ${unit.title}`, value: unit.id }))} onChange={(unitId) => { setLinkingCanvasId(canvas.id); linkMutation.mutate({ canvasId: canvas.id, unitId }); }} loading={linkMutation.isPending && linkingCanvasId === canvas.id} suffixIcon={<Link2 className="size-3.5" />} />
-                                            <Popconfirm title="解除画布与项目的关系？" description="画布文档不会删除，之后仍可在“画布”中打开。" okText="解除关系" cancelText="取消" okButtonProps={{ danger: true, loading: unlinkProjectMutation.isPending }} onConfirm={() => unlinkProjectMutation.mutate(canvas.id)}>
-                                                <Tooltip title="解除项目关系"><Button size="small" type="text" danger icon={<Unlink className="size-3.5" />} aria-label="解除项目关系" /></Tooltip>
-                                            </Popconfirm>
+                                            <Tooltip title="解除项目关系">
+                                                <Popconfirm title="解除画布与项目的关系？" description="画布文档不会删除，之后仍可在“画布”中打开。" okText="解除关系" cancelText="取消" okButtonProps={{ danger: true, loading: unlinkProjectMutation.isPending }} onConfirm={() => unlinkProjectMutation.mutate(canvas.id)}>
+                                                    <Button size="small" type="text" danger icon={<Unlink className="size-3.5" />} aria-label="解除项目关系" />
+                                                </Popconfirm>
+                                            </Tooltip>
                                         </div>
                                     </div>
                                 }

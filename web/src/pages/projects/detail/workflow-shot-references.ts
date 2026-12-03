@@ -134,8 +134,9 @@ export function compileShotAssetReferencePrompt(references: ShotPromptAssetRefer
 
 function projectAssetReferenceImage(asset: ProjectAsset, reference?: ShotAssetReference): ReferenceImage | undefined {
     const boundRepresentations = reference?.referencedVersion?.representations || [];
-    const representation = preferredVisualRepresentation(boundRepresentations)
-        || (asset.character ? preferredVisualRepresentation(asset.character.representations) : undefined);
+    const representation = reference?.referencedVersion
+        ? preferredVisualRepresentation(boundRepresentations)
+        : (asset.character ? preferredVisualRepresentation(asset.character.representations) : undefined);
     if (representation) {
         return {
             id: asset.id,

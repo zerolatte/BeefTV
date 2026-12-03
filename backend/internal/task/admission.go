@@ -108,6 +108,12 @@ func (s *Service) admit(userID string, req CreateRequest) (*model.Task, error) {
 	if s.deps.Media.ContainsInlineData(normalizedInput) {
 		return nil, kernel.BadAuthRequest(InlineMediaRejectedMessage)
 	}
+	if s.deps.Production != nil {
+		normalizedInput, err = s.deps.Production.PrepareProductionInput(userID, req.ProjectID, normalizedInput)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err := s.deps.Media.ValidateTransport(userID, normalizedInput); err != nil {
 		return nil, err
 	}

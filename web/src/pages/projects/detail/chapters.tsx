@@ -1,7 +1,7 @@
 import { App, Button, Dropdown, Form, Input, InputNumber, Modal, Popconfirm } from "antd";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { Tooltip } from "@/components/ui/base/tooltip";
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
@@ -12,39 +12,20 @@ import Highlight from "@tiptap/extension-highlight";
 import Placeholder from "@tiptap/extension-placeholder";
 import TextAlign from "@tiptap/extension-text-align";
 import { TextStyle } from "@tiptap/extension-text-style";
-import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import {
-    AlignCenter,
-    AlignJustify,
-    AlignLeft,
-    AlignRight,
-    Bold,
     Check,
-    ChevronDown,
     Clapperboard,
-    Code2,
     Crosshair,
-    Eraser,
     FileUp,
     GripVertical,
-    Highlighter,
-    Italic,
-    Link2,
-    List,
-    ListOrdered,
-    Minus,
     MoreHorizontal,
     MoveVertical,
     Plus,
-    Quote,
-    Redo2,
     Save,
     Search,
-    Strikethrough,
     Trash2,
-    Underline,
-    Undo2,
     UsersRound,
     X,
 } from "lucide-react";
@@ -63,30 +44,26 @@ import {
     deleteProjectUnit,
     importProjectUnits,
     listChapterApplyReceipts,
-    replaceProjectUnitShots,
     reorderProjectUnits,
     updateProjectUnit,
     type ProjectDetail,
     type ProjectUnit,
 } from "@/services/api/projects";
-import { ApiError } from "@/services/api/request";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { listGenerationTasks, queryGenerationTask, type GenerationTask } from "@/services/api/task-center";
 import { isPlatformCreditShortageHandled } from "@/services/platform-credit-shortage";
 
 import { formatCount, formatTime, statusLabel, type ProjectDetailViewProps } from "./shared";
-import { chapterStoryboardAssets, chapterStoryboardCharacters, chapterStoryboardReplaceImpact, storyboardRowsToProjectShots } from "./chapter-storyboard-production";
+import { chapterStoryboardAssets, chapterStoryboardCharacters, chapterStoryboardReplaceImpact } from "./chapter-storyboard-production";
 import { chapterAssetsFromGenerationTask, chapterStoryboardFromGenerationTask, chapterStoryboardRecoveryDecision, chapterTaskIdentity, extractChapterAssets, generateChapterStoryboard } from "./project-chapter-ai";
+import { createChapterStoryboardPreview, type ChapterStoryboardPreview, type PendingChapterStoryboard } from "./chapter-storyboard-preview";
+import { ChapterStoryboardPreviewModal } from "./chapter-storyboard-preview-modal";
+import { ChapterEditorToolbar } from "./chapter-editor-toolbar";
 
 const CHAPTER_ROW_HEIGHT = 62;
 const MAX_NOVEL_IMPORT_CHAPTERS = 2500;
 type ChapterOperationKind = "characters" | "storyboard";
 type ChapterOperation = { startedAt: number; taskId?: string };
-type PendingStoryboardRecovery = {
-    taskId: string;
-    chapterId: string;
-    rows: ReturnType<typeof chapterStoryboardFromGenerationTask>["rows"];
-};
 
 function formatChapterListCount(value: number) {
     if (value < 10_000) return formatCount(value);
@@ -94,7 +71,7 @@ function formatChapterListCount(value: number) {
 }
 
 export default function ProjectChaptersView({ detail, refreshProject }: ProjectDetailViewProps) {
-    const { message, modal } = App.useApp();
+    const { message } = App.useApp();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { chapterId = "" } = useParams();
@@ -117,7 +94,8 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
     const [operationNow, setOperationNow] = useState(() => Date.now());
     const [selectedTextModel, setSelectedTextModel] = useState("");
     const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
-    const [pendingStoryboardRecoveries, setPendingStoryboardRecoveries] = useState<Record<string, PendingStoryboardRecovery>>({});
+    const [pendingStoryboardRecoveries, setPendingStoryboardRecoveries] = useState<Record<string, PendingChapterStoryboard>>({});
+    const [storyboardPreview, setStoryboardPreview] = useState<ChapterStoryboardPreview | null>(null);
     const { skills: availableSkills, loading: skillsLoading } = useSkillRuntimeCatalog();
     const effectiveConfig = useEffectiveConfig();
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
@@ -125,7 +103,22 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
     const locallyOwnedTaskIdsRef = useRef(new Set<string>());
     const recoveredTaskIdsRef = useRef(new Set<string>());
     const recoveringTaskIdsRef = useRef(new Set<string>());
-    const applyingStoryboardRecoveryRef = useRef(false);
+    const mountedRef = useRef(true);
+    const currentContextRef = useRef({ detail, chapterId: selectedId });
+    currentContextRef.current = { detail, chapterId: selectedId };
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => { mountedRef.current = false; };
+    }, []);
+    useEffect(() => {
+        locallyOwnedTaskIdsRef.current.clear();
+        recoveredTaskIdsRef.current.clear();
+        recoveringTaskIdsRef.current.clear();
+        setPendingStoryboardRecoveries({});
+        setChapterOperations({});
+        setCompletedChapterOperations({});
+    }, [detail.project.id]);
+    useEffect(() => { setStoryboardPreview(null); }, [detail.project.id, selectedId]);
     const deferredSearchQuery = useDeferredValue(searchQuery.trim().toLocaleLowerCase("zh-CN"));
     const orderedUnits = useMemo(() => {
         const byId = new Map(detail.units.map((unit) => [unit.id, unit]));
@@ -169,7 +162,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
     const runningOperationCount = new Set([...Object.keys(chapterOperations), ...serverChapterOperations.keys()]).size;
     const characterOperation = selectedUnit ? chapterOperations[chapterOperationKey(selectedUnit.id, "characters")] || serverChapterOperations.get(chapterOperationKey(selectedUnit.id, "characters")) : undefined;
     const storyboardOperation = selectedUnit ? chapterOperations[chapterOperationKey(selectedUnit.id, "storyboard")] || serverChapterOperations.get(chapterOperationKey(selectedUnit.id, "storyboard")) : undefined;
-    const pendingStoryboardRecovery = selectedUnit ? pendingStoryboardRecoveries[selectedUnit.id] : undefined;
+    const pendingStoryboardRecovery = selectedUnit && pendingStoryboardRecoveries[selectedUnit.id]?.projectId === detail.project.id ? pendingStoryboardRecoveries[selectedUnit.id] : undefined;
     const charactersGenerated = Boolean(selectedUnit && (completedChapterOperations[chapterOperationKey(selectedUnit.id, "characters")] || serverCompletedOperations.has(chapterOperationKey(selectedUnit.id, "characters")) || detail.assetCandidates.some((candidate) => candidate.unitId === selectedUnit.id && candidate.category === "character")));
     const storyboardGenerated = Boolean(selectedUnit && (completedChapterOperations[chapterOperationKey(selectedUnit.id, "storyboard")] || serverCompletedOperations.has(chapterOperationKey(selectedUnit.id, "storyboard")) || storyboardImpact.shotCount > 0));
     const visibleUnits = useMemo(() => {
@@ -337,6 +330,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
         setChapterOperations((current) => ({ ...current, [key]: { startedAt } }));
     };
     const updateChapterOperation = (unitId: string, kind: ChapterOperationKind, task: GenerationTask) => {
+        if (!isCurrentProject(detail.project.id)) return;
         const key = chapterOperationKey(unitId, kind);
         const taskStartedAt = Date.parse(task.startedAt || task.createdAt);
         locallyOwnedTaskIdsRef.current.add(task.id);
@@ -373,23 +367,6 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
         markChapterOperationCompleted(unitId, "characters");
         refreshProject();
         return created.candidates.length;
-    };
-    const storeGeneratedStoryboard = async (
-        unitId: string,
-        rows: ReturnType<typeof chapterStoryboardFromGenerationTask>["rows"],
-        approved: { revision: number; shotIds: string[] },
-        write: { sourceTaskId: string },
-    ) => {
-        const shots = storyboardRowsToProjectShots(rows, detail);
-        await replaceProjectUnitShots(detail.project.id, unitId, shots, approved.shotIds, approved.revision, {
-            sourceTaskId: write.sourceTaskId,
-        });
-        await Promise.all([
-            queryClient.invalidateQueries({ queryKey: ["project", detail.project.id] }),
-            queryClient.invalidateQueries({ queryKey: ["projects"] }),
-        ]);
-        markChapterOperationCompleted(unitId, "storyboard");
-        return shots.length;
     };
     const extractCharacters = async () => {
         let operationUnitId = "";
@@ -429,12 +406,10 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
         }
         const approvedRevision = detail.project.revision;
         const approvedShotIds = detail.shots.filter((shot) => shot.unitId === unit.id).map((shot) => shot.id);
-        if (storyboardImpact.shotCount && !(await confirmStoryboardReplacement(storyboardImpact))) return;
         setStoryboardOpen(false);
         beginChapterOperation(unit.id, "storyboard");
-        let generated: Awaited<ReturnType<typeof generateChapterStoryboard>> | undefined;
         try {
-            generated = await generateChapterStoryboard({
+            const generated = await generateChapterStoryboard({
                 projectId: detail.project.id,
                 chapterId: unit.id,
                 chapterTitle: unit.title,
@@ -453,86 +428,50 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
                 approvedRevision,
                 approvedShotIds,
             }, { onTaskUpdate: (task) => updateChapterOperation(unit.id, "storyboard", task) });
-            const shotCount = await storeGeneratedStoryboard(unit.id, generated.rows, { revision: approvedRevision, shotIds: approvedShotIds }, { sourceTaskId: generated.taskId });
-            message.success(generated.skillCount ? `已生成 ${shotCount} 个分镜，并应用 ${generated.skillCount} 个技能` : `已生成 ${shotCount} 个分镜`);
-            navigate(`/projects/${detail.project.id}/workflow/${unit.id}/storyboard`);
+            if (!isCurrentProject(detail.project.id)) return;
+            const pending = { projectId: detail.project.id, taskId: generated.taskId, chapterId: unit.id, rows: generated.rows };
+            queuePendingStoryboardRecovery(pending);
+            if (currentContextRef.current.chapterId === unit.id) openStoryboardPreview(pending);
+            message.success(`已生成 ${generated.rows.length} 个分镜，请预览后确认写入${generated.skillCount ? `（已应用 ${generated.skillCount} 个技能）` : ""}`);
         } catch (error) {
-            if (isPlatformCreditShortageHandled(error)) return;
-            if (generated && isStoryboardReplacementConflict(error)) {
-                queuePendingStoryboardRecovery({ taskId: generated.taskId, chapterId: unit.id, rows: generated.rows });
-                message.warning("本章分镜已变化，已生成的结果仍保留。核对当前镜头后再写入。");
-                return;
-            }
+            if (!isCurrentProject(detail.project.id) || isPlatformCreditShortageHandled(error)) return;
             refreshProject();
             message.error(error instanceof Error ? `章节分镜生成失败：${error.message}` : "章节分镜生成失败");
         } finally {
-            finishChapterOperation(unit.id, "storyboard");
+            if (isCurrentProject(detail.project.id)) finishChapterOperation(unit.id, "storyboard");
         }
     };
-    const confirmStoryboardReplacement = (impact: ReturnType<typeof chapterStoryboardReplaceImpact>) => new Promise<boolean>((resolve) => {
-        modal.confirm({
-            title: `替换本章已有的 ${impact.shotCount} 个分镜？`,
-            content: (
-                <div className="space-y-2 text-sm leading-6 text-foreground/62">
-                    <p>新分镜生成成功后，系统才会整体替换本章数据；如果生成失败，现有分镜不会受到影响。</p>
-                    <p>替换会移除 {impact.shotCount} 个镜头、{impact.revisionCount} 个脚本版本、{impact.referenceCount} 个资产引用、{impact.artifactCount} 个生成产物{impact.candidateCount ? `及 ${impact.candidateCount} 个相关候选资产` : ""}，此操作无法撤销。</p>
-                </div>
-            ),
-            okText: "生成成功后替换",
-            okButtonProps: { danger: true },
-            cancelText: "保留现有分镜",
-            centered: true,
-            onOk: () => resolve(true),
-            onCancel: () => resolve(false),
-        });
-    });
-    const confirmRecoveredStoryboardWrite = (impact: ReturnType<typeof chapterStoryboardReplaceImpact>, rowCount: number) => new Promise<boolean>((resolve) => {
-        modal.confirm({
-            title: impact.shotCount ? `用已生成的 ${rowCount} 个分镜替换本章当前分镜？` : `把已生成的 ${rowCount} 个分镜写入本章？`,
-            content: (
-                <div className="space-y-2 text-sm leading-6 text-foreground/62">
-                    <p>不会重新生成，也不会再次扣费。确认后才会写入；取消则结果仍保留。</p>
-                    {impact.shotCount ? (
-                        <p>替换会移除 {impact.shotCount} 个镜头、{impact.revisionCount} 个脚本版本、{impact.referenceCount} 个资产引用、{impact.artifactCount} 个生成产物{impact.candidateCount ? `及 ${impact.candidateCount} 个相关候选资产` : ""}，此操作无法撤销。</p>
-                    ) : null}
-                </div>
-            ),
-            okText: "写入已生成的分镜",
-            okButtonProps: { danger: Boolean(impact.shotCount) },
-            cancelText: "先不写入",
-            centered: true,
-            onOk: () => resolve(true),
-            onCancel: () => resolve(false),
-        });
-    });
-    const queuePendingStoryboardRecovery = (pending: PendingStoryboardRecovery) => {
+    const isCurrentProject = (projectId: string) => mountedRef.current && currentContextRef.current.detail.project.id === projectId;
+    const queuePendingStoryboardRecovery = (pending: PendingChapterStoryboard) => {
+        if (!isCurrentProject(pending.projectId)) return;
         setPendingStoryboardRecoveries((current) => ({ ...current, [pending.chapterId]: pending }));
     };
-    const clearPendingStoryboardRecovery = (chapterId: string) => {
+    const openStoryboardPreview = (pending: PendingChapterStoryboard) => {
+        if (!isCurrentProject(pending.projectId)) return;
+        try {
+            setStoryboardPreview(createChapterStoryboardPreview(currentContextRef.current.detail, pending));
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "分镜预览失败");
+        }
+    };
+    const finishStoryboardPreview = (preview: ChapterStoryboardPreview) => {
+        const { snapshot } = preview;
+        void Promise.all([
+            queryClient.invalidateQueries({ queryKey: ["project", snapshot.projectId] }),
+            queryClient.invalidateQueries({ queryKey: ["projects"] }),
+        ]);
+        if (!isCurrentProject(snapshot.projectId)) return;
+        markChapterOperationCompleted(snapshot.chapterId, "storyboard");
         setPendingStoryboardRecoveries((current) => {
-            if (!current[chapterId]) return current;
+            if (current[snapshot.chapterId]?.taskId !== snapshot.sourceTaskId) return current;
             const next = { ...current };
-            delete next[chapterId];
+            delete next[snapshot.chapterId];
             return next;
         });
-    };
-    const applyPendingStoryboardRecovery = async (pending: PendingStoryboardRecovery) => {
-        if (applyingStoryboardRecoveryRef.current) return;
-        const reviewedRevision = detail.project.revision;
-        const reviewedShotIds = detail.shots.filter((shot) => shot.unitId === pending.chapterId).map((shot) => shot.id);
-        const impact = chapterStoryboardReplaceImpact(detail, pending.chapterId);
-        if (!(await confirmRecoveredStoryboardWrite(impact, pending.rows.length))) return;
-        applyingStoryboardRecoveryRef.current = true;
-        try {
-            const shotCount = await storeGeneratedStoryboard(pending.chapterId, pending.rows, { revision: reviewedRevision, shotIds: reviewedShotIds }, { sourceTaskId: pending.taskId });
-            clearPendingStoryboardRecovery(pending.chapterId);
-            message.success(`已写入 ${shotCount} 个分镜`);
-            navigate(`/projects/${detail.project.id}/workflow/${pending.chapterId}/storyboard`);
-        } catch (error) {
-            refreshProject();
-            message.error(error instanceof Error ? error.message : "分镜写入失败");
-        } finally {
-            applyingStoryboardRecoveryRef.current = false;
+        setStoryboardPreview(null);
+        message.success(`已写入 ${snapshot.shots.length} 个分镜`);
+        if (currentContextRef.current.chapterId === snapshot.chapterId) {
+            navigate(`/projects/${snapshot.projectId}/workflow/${snapshot.chapterId}/storyboard`);
         }
     };
 
@@ -555,6 +494,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
         void (async () => {
             try {
                 const { receipts } = await listChapterApplyReceipts(detail.project.id, pending.map((item) => item.task.id));
+                if (!isCurrentProject(detail.project.id)) return;
                 const appliedTaskIds = new Set(receipts.filter((receipt) => receipt.applied).map((receipt) => receipt.taskId));
                 for (const { task, chapterId: taskChapterId, kind } of pending) {
                     if (chapterStoryboardRecoveryDecision({ alreadyApplied: appliedTaskIds.has(task.id) }).action === "skip") {
@@ -563,6 +503,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
                         continue;
                     }
                     const completedTask = await queryGenerationTask(task.id);
+                    if (!isCurrentProject(detail.project.id)) return;
                     if (kind === "characters") {
                         await storeExtractedAssets(taskChapterId, { ...chapterAssetsFromGenerationTask(completedTask), taskId: completedTask.id }, { sourceTaskId: completedTask.id });
                         message.success("已恢复刷新前完成的章节资产提取结果");
@@ -570,6 +511,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
                         continue;
                     }
                     queuePendingStoryboardRecovery({
+                        projectId: detail.project.id,
                         taskId: completedTask.id,
                         chapterId: taskChapterId,
                         rows: chapterStoryboardFromGenerationTask(completedTask).rows,
@@ -578,7 +520,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
                     recoveredTaskIdsRef.current.add(task.id);
                 }
             } catch (error) {
-                message.error(error instanceof Error ? `任务结果恢复失败：${error.message}` : "任务结果恢复失败");
+                if (isCurrentProject(detail.project.id)) message.error(error instanceof Error ? `任务结果恢复失败：${error.message}` : "任务结果恢复失败");
             } finally {
                 for (const item of pending) recoveringTaskIdsRef.current.delete(item.task.id);
             }
@@ -672,7 +614,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
                                             <Dropdown trigger={["click"]} placement="bottomRight" menu={{ items: [{ key: "move", icon: <MoveVertical className="size-3.5" />, label: "移动到…" }], onClick: () => { setMoveTargetId(unit.id); setMovePosition(chapterNumber); } }}>
                                                 <button type="button" className="absolute right-7 top-1/2 z-[1] grid size-6 -translate-y-1/2 place-items-center rounded text-foreground/28 opacity-0 hover:bg-surface-hover hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100" aria-label={`${unit.title}更多操作`}><MoreHorizontal className="size-3.5" /></button>
                                             </Dropdown>
-                                            <Popconfirm title="删除此章节？" description="章节内容及关联制作记录将被删除，已关联的画布不会删除。" okText="删除" cancelText="取消" okButtonProps={{ danger: true, loading: deleteMutation.isPending }} onConfirm={() => deleteMutation.mutate(unit.id)}>
+                                            <Popconfirm title="删除此章节？" description="有生成产物、定稿、剪辑、交付引用或未结束的生成任务时，不能删除。通过检查后删除章节及其镜头，已关联的画布保留。" okText="删除" cancelText="取消" okButtonProps={{ danger: true, loading: deleteMutation.isPending }} onConfirm={() => deleteMutation.mutate(unit.id)}>
                                                 <button type="button" className="absolute right-1 top-1/2 z-[1] grid size-6 -translate-y-1/2 place-items-center rounded text-foreground/28 opacity-0 hover:bg-red-500/10 hover:text-red-500 group-hover:opacity-100 focus-visible:opacity-100" aria-label={`删除${unit.title}`}><Trash2 className="size-3.5" /></button>
                                             </Popconfirm>
                                         </div>
@@ -693,7 +635,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
                                 <Input variant="borderless" value={draftTitle} disabled={!selectedUnit} onChange={(event) => { setDraftTitle(event.target.value); setDirty(true); }} className="!h-auto !px-0 !py-0 !text-xl !font-semibold !leading-tight disabled:!cursor-wait disabled:!text-foreground" placeholder="章节标题" />
                                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[var(--fs-tiny)] text-foreground/38"><span>{dirty ? "有未保存修改" : `保存于 ${formatTime(selectedUnit.updatedAt)}`}</span><span>·</span><span>{formatCount(wordCount)} 字</span><span>·</span><span>{chapterCanvasCount(selectedUnit.id)} 个画布</span></div>
                             </div>
-                            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1.5">
+                            <div className="flex w-full min-w-0 max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5 xl:w-auto">
                                 <Button size="small" icon={<UsersRound className="size-3.5" />} disabled={!selectedUnit || dirty || Boolean(characterOperation)} loading={Boolean(characterOperation)} onClick={() => { setSelectedTextModel(effectiveConfig.textModel || effectiveConfig.model || effectiveConfig.textModels[0] || ""); setCharacterExtractOpen(true); }} aria-label={characterOperation ? `提取角色、场景与道具，已运行 ${formatOperationElapsed(characterOperation.startedAt, operationNow)}` : "提取角色、场景与道具"}>{characterOperation ? `提取资产（已运行${formatOperationElapsed(characterOperation.startedAt, operationNow)}）` : charactersGenerated ? "提取资产（已生成）" : "提取角色、场景与道具"}</Button>
                                 <Button size="small" type="primary" icon={<Clapperboard className="size-3.5" />} disabled={!selectedUnit || dirty || Boolean(storyboardOperation)} loading={Boolean(storyboardOperation)} onClick={() => { setSelectedTextModel(effectiveConfig.textModel || effectiveConfig.model || effectiveConfig.textModels[0] || ""); setSelectedSkillIds([]); setStoryboardOpen(true); }} aria-label={storyboardOperation ? `生成到分镜制作，已运行 ${formatOperationElapsed(storyboardOperation.startedAt, operationNow)}` : "生成到分镜制作"}>{storyboardOperation ? `生成到分镜制作（已运行${formatOperationElapsed(storyboardOperation.startedAt, operationNow)}）` : storyboardGenerated ? "生成到分镜制作（已生成）" : "生成到分镜制作"}</Button>
                                 <Button size="small" type={dirty ? "primary" : "default"} icon={dirty ? <Save className="size-3.5" /> : <Check className="size-3.5" />} disabled={!selectedUnit || !dirty || !draftTitle.trim() || saveMutation.isPending} loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>{dirty ? "保存" : "已保存"}</Button>
@@ -704,13 +646,13 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
                                 <Callout
                                     tone="warning"
                                     title="有已生成的分镜尚未写入"
-                                    action={<Button size="small" type="primary" onClick={() => void applyPendingStoryboardRecovery(pendingStoryboardRecovery)}>核对后写入</Button>}
+                                    action={<Button size="small" type="primary" onClick={() => openStoryboardPreview(pendingStoryboardRecovery)}>预览并确认</Button>}
                                 >
                                     已生成的分镜还在，不会重新生成。确认后才会写入本章。
                                 </Callout>
                             </div>
                         ) : null}
-                        <EditorToolbar editor={editor} />
+                        <ChapterEditorToolbar editor={editor} />
                         <div className="project-chapter-editor-scroll thin-scrollbar min-h-0 flex-1 overflow-y-auto bg-foreground/[.012]">
                             <div className="project-chapter-editor-wrap min-h-full"><EditorContent editor={editor} /></div>
                         </div>
@@ -718,6 +660,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
                 ) : <WorkspaceState icon="projects" compact className="h-full" title="请选择章节" description="从左侧章节列表选择一章开始编辑。" />}
             </section>
             <CreateChapterModal open={createOpen} onClose={() => setCreateOpen(false)} loading={createMutation.isPending} onSubmit={(values) => createMutation.mutate(values)} />
+            <ChapterStoryboardPreviewModal preview={storyboardPreview} onClose={() => setStoryboardPreview(null)} onApplied={finishStoryboardPreview} onFailed={refreshProject} />
             <ImportNovelModal open={importOpen} loading={importMutation.isPending} onClose={() => setImportOpen(false)} onImport={(chapters) => importMutation.mutate(chapters)} />
             <Modal className="library-modal" title="提取章节角色、场景与道具" open={characterExtractOpen} width={500} okText="开始提取" cancelText="取消" okButtonProps={{ disabled: !selectedTextModel }} onCancel={() => setCharacterExtractOpen(false)} onOk={() => void extractCharacters()} styles={{ body: { paddingTop: 12 } }}>
                 <div className="grid gap-4">
@@ -737,9 +680,9 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
                     <div className="rounded-lg border border-border/70 bg-foreground/[.018] px-3 py-2.5">
                         <div className="text-[var(--fs-tiny)] text-foreground/42">当前章节</div>
                         <div className="mt-1 truncate text-sm font-medium text-foreground/85">{selectedUnit?.title}</div>
-                        <div className="mt-1 text-[var(--fs-tiny)] text-foreground/38">正文将作为分镜依据，生成结果会直接写入“分镜制作”。</div>
+                        <div className="mt-1 text-xs leading-[18px] text-[var(--user-ink-muted)]">正文将作为分镜依据。生成后先预览，确认后才会写入“分镜制作”。</div>
                     </div>
-                    {storyboardImpact.shotCount ? <Callout tone="warning" title={`本章已有 ${storyboardImpact.shotCount} 个分镜`}>继续后会先生成新分镜；生成成功后，再按确认内容整体替换旧镜头及其关联数据。</Callout> : null}
+                    {storyboardImpact.shotCount ? <Callout tone="warning" title={`本章已有 ${storyboardImpact.shotCount} 个分镜`}>新结果生成后供你预览。只有再次确认写入且通过引用检查后，才会替换当前镜头。</Callout> : null}
                     <label className="block">
                         <span className="mb-1.5 block text-xs font-medium text-foreground/68">文本模型</span>
                         <ModelPicker config={effectiveConfig} capability="text" value={selectedTextModel} onChange={setSelectedTextModel} variant="creation" fullWidth placeholder="选择用于生成分镜的文本模型" onMissingConfig={() => navigateToSettings({ continueCreation: true })} />
@@ -770,71 +713,11 @@ function chapterOperationFromTask(task: GenerationTask): ChapterOperation {
     return { startedAt: Number.isFinite(startedAt) ? startedAt : Date.now(), taskId: task.id };
 }
 
-function isStoryboardReplacementConflict(error: unknown) {
-    if (!(error instanceof ApiError) || error.status !== 409) return false;
-    return error.reason === "project_unit_shots_changed" || error.reason === "project_revision_conflict";
-}
-
 function formatOperationElapsed(startedAt: number, now: number) {
     const totalSeconds = Math.max(0, Math.floor((now - startedAt) / 1_000));
     const minutes = Math.floor(totalSeconds / 60);
     const seconds = String(totalSeconds % 60).padStart(2, "0");
     return `${minutes}分钟${seconds}秒`;
-}
-
-function EditorToolbar({ editor }: { editor: Editor | null }) {
-    const setLink = () => {
-        if (!editor) return;
-        const current = String(editor.getAttributes("link").href || "");
-        const href = window.prompt("输入链接地址", current);
-        if (href === null) return;
-        if (!href.trim()) editor.chain().focus().unsetLink().run();
-        else editor.chain().focus().extendMarkRange("link").setLink({ href: href.trim() }).run();
-    };
-    const setColor = () => {
-        const color = window.prompt("输入文字颜色，例如 #d97706", String(editor?.getAttributes("textStyle").color || "#d97706"));
-        if (color?.trim()) editor?.chain().focus().setColor(color.trim()).run();
-    };
-    const setHighlight = () => {
-        const color = window.prompt("输入高亮颜色，例如 #fef3c7", String(editor?.getAttributes("highlight").color || "#fef3c7"));
-        if (color?.trim()) editor?.chain().focus().toggleHighlight({ color: color.trim() }).run();
-    };
-    const blockLabel = editor?.isActive("heading", { level: 1 }) ? "标题 1" : editor?.isActive("heading", { level: 2 }) ? "标题 2" : editor?.isActive("heading", { level: 3 }) ? "标题 3" : "正文";
-    const alignment = editor?.isActive({ textAlign: "center" }) ? "center" : editor?.isActive({ textAlign: "right" }) ? "right" : editor?.isActive({ textAlign: "justify" }) ? "justify" : "left";
-    const alignmentIcon = alignment === "center" ? <AlignCenter className="size-3.5" /> : alignment === "right" ? <AlignRight className="size-3.5" /> : alignment === "justify" ? <AlignJustify className="size-3.5" /> : <AlignLeft className="size-3.5" />;
-    return (
-        <div className="hide-scrollbar flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-border/70 px-2">
-            <EditorTool editor={editor} label="撤销" icon={<Undo2 className="size-3.5" />} onClick={() => editor?.chain().focus().undo().run()} />
-            <EditorTool editor={editor} label="重做" icon={<Redo2 className="size-3.5" />} onClick={() => editor?.chain().focus().redo().run()} />
-            <ToolbarDivider />
-            <Dropdown trigger={["click"]} menu={{ selectedKeys: [blockLabel], items: ["正文", "标题 1", "标题 2", "标题 3"].map((key) => ({ key, label: key })), onClick: ({ key }) => key === "正文" ? editor?.chain().focus().setParagraph().run() : editor?.chain().focus().toggleHeading({ level: Number(key.slice(-1)) as 1 | 2 | 3 }).run() }}>
-                <button type="button" className="flex h-7 items-center gap-1 rounded px-2 text-xs text-foreground/60 hover:bg-surface-hover" aria-label="段落格式">{blockLabel}<ChevronDown className="size-3" /></button>
-            </Dropdown>
-            <EditorTool editor={editor} label="粗体" icon={<Bold className="size-3.5" />} onClick={() => editor?.chain().focus().toggleBold().run()} active={Boolean(editor?.isActive("bold"))} />
-            <EditorTool editor={editor} label="斜体" icon={<Italic className="size-3.5" />} onClick={() => editor?.chain().focus().toggleItalic().run()} active={Boolean(editor?.isActive("italic"))} />
-            <EditorTool editor={editor} label="下划线" icon={<Underline className="size-3.5" />} onClick={() => editor?.chain().focus().toggleUnderline().run()} active={Boolean(editor?.isActive("underline"))} />
-            <EditorTool editor={editor} label="删除线" icon={<Strikethrough className="size-3.5" />} onClick={() => editor?.chain().focus().toggleStrike().run()} active={Boolean(editor?.isActive("strike"))} />
-            <ToolbarDivider />
-            <Dropdown trigger={["click"]} menu={{ selectedKeys: [alignment], items: [{ key: "left", icon: <AlignLeft className="size-3.5" />, label: "左对齐" }, { key: "center", icon: <AlignCenter className="size-3.5" />, label: "居中" }, { key: "right", icon: <AlignRight className="size-3.5" />, label: "右对齐" }, { key: "justify", icon: <AlignJustify className="size-3.5" />, label: "两端对齐" }], onClick: ({ key }) => editor?.chain().focus().setTextAlign(key).run() }}>
-                <button type="button" className="grid size-7 place-items-center rounded text-foreground/60 hover:bg-surface-hover" aria-label="文字对齐">{alignmentIcon}</button>
-            </Dropdown>
-            <EditorTool editor={editor} label="项目符号" icon={<List className="size-3.5" />} onClick={() => editor?.chain().focus().toggleBulletList().run()} active={Boolean(editor?.isActive("bulletList"))} />
-            <EditorTool editor={editor} label="编号列表" icon={<ListOrdered className="size-3.5" />} onClick={() => editor?.chain().focus().toggleOrderedList().run()} active={Boolean(editor?.isActive("orderedList"))} />
-            <EditorTool editor={editor} label="引用" icon={<Quote className="size-3.5" />} onClick={() => editor?.chain().focus().toggleBlockquote().run()} active={Boolean(editor?.isActive("blockquote"))} />
-            <EditorTool editor={editor} label="链接" icon={<Link2 className="size-3.5" />} onClick={setLink} active={Boolean(editor?.isActive("link"))} />
-            <Dropdown trigger={["click"]} placement="bottomRight" menu={{ items: [{ key: "color", icon: <span className="text-[var(--fs-label)] font-bold text-amber-600">A</span>, label: "文字颜色" }, { key: "highlight", icon: <Highlighter className="size-3.5" />, label: "高亮颜色" }, { type: "divider" }, { key: "code", icon: <Code2 className="size-3.5" />, label: "行内代码" }, { key: "rule", icon: <Minus className="size-3.5" />, label: "分隔线" }, { key: "clear", icon: <Eraser className="size-3.5" />, label: "清除格式" }], onClick: ({ key }) => { if (key === "color") setColor(); else if (key === "highlight") setHighlight(); else if (key === "code") editor?.chain().focus().toggleCode().run(); else if (key === "rule") editor?.chain().focus().setHorizontalRule().run(); else if (key === "clear") editor?.chain().focus().clearNodes().unsetAllMarks().run(); } }}>
-                <button type="button" className="grid size-7 place-items-center rounded text-foreground/60 hover:bg-surface-hover" aria-label="更多格式"><MoreHorizontal className="size-4" /></button>
-            </Dropdown>
-        </div>
-    );
-}
-
-function EditorTool({ editor, label, icon, active = false, onClick }: { editor: Editor | null; label: string; icon: ReactNode; active?: boolean; onClick: () => void }) {
-    return <Tooltip title={label}><button type="button" aria-label={label} className={`grid size-7 shrink-0 place-items-center rounded ${active ? "bg-surface-active text-[var(--workspace-accent)]" : "text-foreground/55 hover:bg-surface-hover hover:text-foreground"}`} disabled={!editor} onClick={onClick}>{icon}</button></Tooltip>;
-}
-
-function ToolbarDivider() {
-    return <span className="mx-1 h-4 w-px shrink-0 bg-border" />;
 }
 
 function CreateChapterModal({ open, onClose, loading, onSubmit }: { open: boolean; onClose: () => void; loading: boolean; onSubmit: (values: { title: string; sourceText?: string }) => void }) {

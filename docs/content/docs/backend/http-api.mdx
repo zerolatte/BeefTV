@@ -2,6 +2,46 @@
 title: 本地 HTTP API
 ---
 
+## 项目制作接口
+
+以下路径均以 `/api` 为前缀，要求当前账号拥有项目及其集、镜头、任务和资源；响应使用统一信封。
+
+创建、重命名或复制项目时，同一账号的项目名称冲突返回 HTTP 409、`code: 409`、`reason: project_name_conflict`。AI 章节生成仅据此原因尝试带序号的新名称；其他错误不触发重复创建。项目创建成功但后续生成失败时，已保存项目仍显示在项目列表中。
+
+| 方法与路径 | 合同 |
+| --- | --- |
+| `PUT /projects/:id/shots/:shotId/approval/:type` | `artifactId`、`shotRevisionId`、`expectedRevision`；空产物撤销，返回新版本 |
+| `POST /projects/:id/shots/:shotId/candidates/:type` | 上传后提交 `resourceId` 与 `shotRevisionId`，只登记候选 |
+| `POST /projects/:id/shots/:shotId/apply-style` | 提交当前 `shotRevisionId`，显式应用项目风格并建立新修订 |
+| `PATCH /projects/:id/units/:unitId/shots/reorder` | `shotIds` 为本集完整镜头 ID 顺序，`expectedRevision` 为项目修订；返回 `shotIds` 与新 `revision` |
+| `POST /projects/:id/units/:unitId/duplicate` | 复制正文、分镜与固定资产引用到新集；不复制产物、定稿和剪辑 |
+| `GET /projects/:id/units/:unitId/timeline` | 完整 `timeline` 与 `revision`；未创建为修订零和空文档 |
+| `PUT /projects/:id/units/:unitId/timeline` | `timeline`、`expectedRevision`；冲突返回 `timeline_revision_conflict` |
+| `POST /projects/:id/units/:unitId/generation-batches` | `operationId` 幂等创建批次，`kind` 为 image/video，`shotIds` 属于同集；返回每项操作标识和镜头修订 |
+| `GET /projects/:id/units/:unitId/generation-batches` | 查询每项任务编号及失败回执；已受理项不重新生成 |
+| `POST /projects/:id/units/:unitId/production-command` | 报价前冻结生成请求；同一项返回原内容，不保存渠道密钥 |
+| `GET /projects/:id/assets/:assetId/versions` | 校验项目与资产归属后读取历史版本，供镜头显式固定引用 |
+| `POST /projects/:id/units/:unitId/sync-outputs` | 补登记原任务全部权威输出，不新建任务、不扣费 |
+| `POST /projects/:id/units/:unitId/deliveries` | `operationId`、`timelineRevision`；冻结已保存版本并创建交付 |
+| `GET /projects/:id/units/:unitId/deliveries` | 返回交付及资源；状态、恢复权限读取对应任务 `outcome` |
+| `POST /projects/:id/units/:unitId/deliveries/:deliveryId/retry` | 恢复固定交付，复用已完成渲染及打包阶段 |
+
+人工定稿冲突返回 `approval_revision_conflict`。镜头变化后原定稿保留并待复核；明确继续使用建立新的确认版本。产物只接受原任务权威输出，带制作身份的任务只能回填原镜头修订。
+
+镜头排序在同一事务中校验账号、项目、集、完整镜头集合及项目修订，仅更新本集镜头的 `position` 与项目修订。排序不创建镜头修订，不改变定稿或已有剪辑；新组装的初剪采用新顺序。项目版本冲突返回 `409 project_revision_conflict`，镜头集合不一致返回 `409 project_unit_shots_changed`；空列表、空 ID、重复 ID 与归档项目拒绝写入。平台仅开放该路径的 `PATCH` 方法。
+
+删除项目、集或镜头以及覆盖分镜时，已有候选产物、人工定稿、剪辑或交付引用会返回 HTTP 409、`code: 409`、`reason: production_referenced`，`msg` 包含阻断删除的引用来源和数量。进行中、结果待取回、证据不明或持有恢复租约的任务关联同样阻止删除。
+
+已确定失败或取消、无结果且制作身份完整的任务可清理关联后删除镜头。判定复用任务 `outcome` 与持久结果记录，并在删除事务内复查；后续引用保护失败时，关联清理一并回滚。原任务、冻结输入、批次回执及积分记录保留；删除后的旧任务不能重新入队或继续取得结果恢复租约。缺失制作身份的历史记录继续受保护，不按任务状态文字推测安全性。
+
+旧任务的镜头已经删除、修订失效或制作归属变化时，重新提交、重试与恢复返回 HTTP 409、`reason: production_context_changed`，不会重新排队或发起模型请求。恢复已完成的历史版本只要求原镜头修订仍存在，不强制替换成当前修订。
+
+拒绝操作不改变项目、画布关联或制作记录；无引用项目可正常删除，并保留解绑后的独立画布和素材库原始素材。有受保护制作记录的项目可归档，重新组织分镜可复制为新集。越权请求在引用检查前返回 404。
+
+交付只读取冻结时间线。`productionSource.keepVersion` 记录用户保留旧素材的确认，否则旧定稿或待复核素材阻止交付。仅开放固定时间线执行器，不接受任意 FFmpeg 参数；成功需全部输出完成校验及登记。
+
+恢复交付沿用原任务和冻结输入，活动交付占位与任务重新入队在同一事务内完成；准入或入队失败一并回滚占位，不阻塞之后的交付。并发创建或恢复另一交付返回 `409 delivery_in_progress`，不会产生缺少活动绑定的排队任务，已完成的渲染与打包阶段产物保留。
+
 ## 平台账号与积分接口
 
 `cmd/server` 使用 Cookie 会话；除健康检查和 `POST /api/auth/login` 外，业务接口要求登录。写请求需要 `X-CSRF-Token` 和 `X-Platform-User`，来源必须与 `CANVAS_PUBLIC_ORIGIN` 一致。`GET /api/auth/session` 返回当前账号；`POST /api/auth/password` 修改密码并撤销会话；`POST /api/auth/logout` 退出。
@@ -437,6 +477,10 @@ schema 3 另包含以下证据：
 章节分镜替换与角色候选写入可携带 `sourceTaskId`。服务端核对原任务、用户、项目、章节和生成类型，并将结果写入与稳定操作回执放在同一事务中。同一任务和内容重放返回原回执，不覆盖之后的人工编辑；更换内容返回 `409 operation_id_reused_with_different_payload`。分镜仍须提交批准时的 `expectedRevision` 与 `expectedShotIds`；冲突为 `409 project_revision_conflict` 或 `project_unit_shots_changed`。
 
 `GET /projects/:id/chapter-apply-receipts?taskIds=` 查询最多 100 个任务的已提交回执。页面不以更新时间猜测是否写入；没有回执的分镜结果保留待核对，确认后可直接写入，不重新生成。
+
+新生成与刷新恢复的章节分镜统一先显示逐镜预览，不自动写入或跳转。打开预览时冻结实际写入的镜头正文、固定资产版本、`expectedRevision` 和 `expectedShotIds`，确认时仍携带原 `sourceTaskId`；关闭预览保留结果。写入失败保留预览与完整原因，项目或镜头集合冲突须关闭后重新核对当前版本再确认。
+
+`GET /projects/:id/canvases/:canvasId/production-context` 以 `unitId`、`shotId`、`stepKey` 读取待确认的画布制作关联及当前 `shotRevisionId`，读取不建立关联、不写工作流。前端回传入口只开放图片 `storyboard` 和视频 `video`，并要求画布已明确关联本集。`POST` 同一路径提交这些字段及原 `taskId`、明确选择的 `resourceId`，服务层核对账号、画布任务归属、成功状态、权威输出、本地资源就绪、媒体类型和镜头修订后登记候选；不创建、重试或下载任务，不写人工定稿。普通画布生成已持久化的资产版本会复用并幂等补齐项目关联，不复制资产版本。多输出任务必须明确资源，同一任务不能改绑其他镜头，旧修订记录仍保留。镜头版本冲突返回 `409 production_revision_conflict`，页面保留选择并要求重新核对。
 
 `POST /tasks/:id/query-provider` 用于取回失败视频任务的原有结果：校验归属、持久化的供应商任务 ID 和协议支持后，只查询状态及下载，不重新提交生成。恢复成功会保存任务结果并登记产物；正在处理时返回 `recovered=false`。没有原任务 ID 的记录不能凭本地 ID 自动找回。已发出但未取得回执的提交标记为 `submission_unknown`，阻止付费重试；明确限流、鉴权拒绝或尚未发送的请求保留对应错误类别。
 

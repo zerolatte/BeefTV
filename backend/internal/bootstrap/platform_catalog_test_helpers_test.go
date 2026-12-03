@@ -98,7 +98,7 @@ func catalogAmount(value int64) *int64 { return &value }
 
 func (f *catalogFixture) createChannel(t *testing.T, name string, models ...platformadmin.ModelRequest) platformadmin.ChannelView {
 	t.Helper()
-	request := platformadmin.ChannelRequest{ChannelRequest: modelcatalog.ChannelRequest{Name: name, BaseURL: "https://catalog.example.invalid", APIKey: "catalog-synthetic-key"}, InitialModels: models}
+	request := platformadmin.ChannelRequest{ChannelRequest: modelcatalog.ChannelRequest{Name: name, BaseURL: "http://127.0.0.1:9", APIKey: "catalog-synthetic-key"}, InitialModels: models}
 	return catalogData[platformadmin.ChannelView](t, f.admin.call(t, "POST", "/admin/channels", request, 200))
 }
 

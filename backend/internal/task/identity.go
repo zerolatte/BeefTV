@@ -74,6 +74,26 @@ func ClientOperationHash(req CreateRequest) (string, error) {
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	req.Type = strings.TrimSpace(req.Type)
 	req.ProjectID = strings.TrimSpace(req.ProjectID)
+	operation, err := ClientOperationID(req.Input)
+	if err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(operation, "production:") {
+		// 批次只冻结生成内容与渠道身份；本地渠道授权由原任务密钥通道处理，
+		// 刷新凭据不能改变业务提交身份，也不能进入批次请求快照。
+		req.Input, err = NormalizeInput(req.Input)
+		if err != nil {
+			return "", err
+		}
+		if config, ok := req.Input["config"].(map[string]any); ok {
+			for _, key := range []string{"baseUrl", "apiKey", "secretKey", "headers", "credentialRef", "referenceAssetOrigin", "referenceMediaTransport"} {
+				delete(config, key)
+			}
+			if len(config) == 0 {
+				delete(req.Input, "config")
+			}
+		}
+	}
 	encoded, err := json.Marshal(req)
 	if err != nil {
 		return "", kernel.BadAuthRequest("任务输入格式无效")

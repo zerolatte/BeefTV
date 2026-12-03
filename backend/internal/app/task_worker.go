@@ -67,7 +67,6 @@ func (w *taskWorkerCoordinator) executeClaimed(session taskruntime.Session) task
 		PersistGeneratedMedia: func(ctx context.Context, task model.Task, result map[string]interface{}) (map[string]interface{}, error) {
 			return s.persistTaskGeneratedMediaResult(task, result, ctx)
 		},
-		FinalizeTurnaround:    s.finalizeCharacterTurnaroundTask,
 		DecryptTaskInput:      s.decryptTaskInputJSON,
 		ShouldDeferImage:      s.shouldDeferImageRecovery,
 		DeferImage:            s.deferImageRecovery,

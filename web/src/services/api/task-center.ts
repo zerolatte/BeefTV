@@ -142,8 +142,22 @@ export type CreateTaskInput = {
 };
 export async function createGenerationTask(input: CreateTaskInput, config?: HttpRequestConfig) {
     const { isPlatformWorkspaceMode } = await import("@/services/workspace-mode");
+    const platformMode = isPlatformWorkspaceMode();
     let quote: import("./platform").CreditQuote | undefined;
-    if (isPlatformWorkspaceMode()) {
+    const production = input.input?.metadata as Record<string, unknown> | undefined;
+    if (production?.productionBatchId && input.projectId && typeof production.unitId === "string") {
+        const provider = { ...(input.input?.config as Record<string, unknown> || {}) };
+        const credentials: Record<string, unknown> = {};
+        for (const key of ["baseUrl", "apiKey", "secretKey", "headers", "credentialRef", "referenceAssetOrigin", "referenceMediaTransport"]) {
+            if (key in provider) credentials[key] = provider[key];
+            delete provider[key];
+        }
+        const frozen = await http.post<CreateTaskInput>(`/projects/${encodeURIComponent(input.projectId)}/units/${encodeURIComponent(production.unitId)}/production-command`, { ...input, input: { ...input.input, config: provider } }, config);
+        const frozenProvider = frozen.input?.config as Record<string, unknown> || {};
+        if (!platformMode && frozenProvider.channelId !== provider.channelId) throw new Error("此批次已固定原模型渠道，请切回该渠道继续提交");
+        input = platformMode ? frozen : { ...frozen, input: { ...frozen.input, config: { ...frozenProvider, ...credentials } } };
+    }
+    if (platformMode) {
         const provider = { ...(input.input?.config as Record<string, unknown> || {}) };
         for (const key of ["baseUrl", "apiKey", "secretKey", "headers", "credentialRef", "referenceAssetOrigin", "referenceMediaTransport"]) delete provider[key];
         input = { ...input, input: { ...input.input, config: provider, metadata: { ...(input.input?.metadata as Record<string, unknown> || {}), clientOperationId: (input.input?.metadata as Record<string, unknown>)?.clientOperationId || crypto.randomUUID() } } };

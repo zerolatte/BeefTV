@@ -490,7 +490,11 @@ func ProcessTimelineRender(
 			renderCleanup()
 		}
 	}()
-	resource, err := resources.RecoverOwnedContext(ctx, task.UserID, TimelineRenderArtifactIdentity(task.ID), func() (localasset.RecoveredArtifact, error) {
+	renderIdentity := TimelineRenderArtifactIdentity(task.ID)
+	if input.DeliveryID != "" {
+		renderIdentity = input.DeliveryID + ":video"
+	}
+	resource, err := resources.RecoverOwnedContext(ctx, task.UserID, renderIdentity, func() (localasset.RecoveredArtifact, error) {
 		rendered, cleanup, renderErr := renderer(task.UserID).Render(ctx, plan, func(stage string, percent int) error {
 			return UpdateTimelineTaskProgress(repo, task, stage, percent)
 		})
@@ -517,6 +521,11 @@ func ProcessTimelineRender(
 	}
 	if err := UpdateTimelineTaskProgress(repo, task, "写入资源…", 85); err != nil {
 		return err
+	}
+	if input.DeliveryID != "" {
+		if err := completeProductionPackage(ctx, repo, resources, task, input, resource, plan.SubtitleSRT); err != nil {
+			return FailTimelineTask(repo, logInfo, task, "交付打包失败", err.Error())
+		}
 	}
 	result := TimelineRenderResult{
 		Video:       map[string]any{"resourceId": resource.ID, "mimeType": "video/mp4", "fileName": TimelineRenderFileName, "durationMs": resource.DurationMs},

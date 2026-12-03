@@ -47,6 +47,7 @@ func mcpMediaReturnsImageContent(t *testing.T, bin, base string) {
 	request, _ := http.NewRequest(http.MethodPut, base+"/canvas-projects/"+canvasID, bytes.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Beeftv-Owner", os.Getenv("BEEFTV_OWNER_TOKEN"))
+	request.Header.Set("X-Desktop-Token", os.Getenv("BEEFTV_DESKTOP_TOKEN"))
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -106,6 +107,7 @@ func uploadTestResource(t *testing.T, base, name string, data []byte) string {
 	request, _ := http.NewRequest(http.MethodPost, base+"/resources", &form)
 	request.Header.Set("Content-Type", writer.FormDataContentType())
 	request.Header.Set("X-Beeftv-Owner", os.Getenv("BEEFTV_OWNER_TOKEN"))
+	request.Header.Set("X-Desktop-Token", os.Getenv("BEEFTV_DESKTOP_TOKEN"))
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)
@@ -132,6 +134,7 @@ func ownerJSON(t *testing.T, method, url string, payload any) {
 	request, _ := http.NewRequest(method, url, bytes.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("X-Beeftv-Owner", os.Getenv("BEEFTV_OWNER_TOKEN"))
+	request.Header.Set("X-Desktop-Token", os.Getenv("BEEFTV_DESKTOP_TOKEN"))
 	response, err := http.DefaultClient.Do(request)
 	if err != nil {
 		t.Fatal(err)

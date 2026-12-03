@@ -21,14 +21,15 @@ const (
 // OutcomeFacts 来自持久化证据。读失败必须显式标记，不能当成没有证据。
 // RequestNotSent 由写入任务阶段的一方给出，投影不读界面显示的阶段文字。
 type OutcomeFacts struct {
-	Unreadable            bool
-	DispatchState         string
-	HasImageReceipt       bool
-	ImageResponseAccepted bool
-	SafeImageReplay       bool
-	RequestNotSent        bool
-	CreditFinalized       bool
-	CreditCharged         bool
+	Unreadable              bool
+	DispatchState           string
+	HasImageReceipt         bool
+	ImageResponseAccepted   bool
+	SafeImageReplay         bool
+	RequestNotSent          bool
+	CreditFinalized         bool
+	CreditCharged           bool
+	CharacterBindingPending bool
 }
 
 func ComputeOutcome(task model.Task, resultState string, facts OutcomeFacts) Outcome {
@@ -39,6 +40,9 @@ func ComputeOutcome(task model.Task, resultState string, facts OutcomeFacts) Out
 		return out("running", "blocked", "task_running")
 	}
 	if task.Status == model.TaskStatusSucceeded {
+		if facts.CharacterBindingPending && resultState == ResultStateReady {
+			return out("retrievable", "blocked", "character_binding_pending")
+		}
 		if resultState == ResultStateReady {
 			return out("ready", "allowed", "result_ready")
 		}
@@ -49,6 +53,10 @@ func ComputeOutcome(task model.Task, resultState string, facts OutcomeFacts) Out
 			return out("fetching", "blocked", "result_fetching")
 		}
 		return out("retrievable", "blocked", "delivery_pending")
+	}
+	// 项目交付仅执行固定本地渲染，恢复复用阶段资源，不重新提交模型。
+	if task.Type == model.TaskTypeTimelineRender && (task.Status == model.TaskStatusFailed || task.Status == model.TaskStatusCancelled) {
+		return out("failed", "allowed", "local_render_failed")
 	}
 	if facts.Unreadable {
 		return out("retrievable", "blocked", "evidence_unavailable")

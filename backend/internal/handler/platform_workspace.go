@@ -44,6 +44,11 @@ func RegisterPlatformWorkspace(api *gin.RouterGroup, svc CanvasAPIService, billi
 			return
 		}
 		value, err := billing.Quote(platformAccount(c).ID, req)
+		operation, _ := task.ClientOperationID(req.Input)
+		if recordErr := svc.ProjectService().RecordProductionAdmission(platformAccount(c).ID, operation, err); recordErr != nil {
+			failService(c, recordErr)
+			return
+		}
 		platformResult(c, value, err)
 	})
 }
@@ -66,8 +71,17 @@ func PlatformCreativeRoutes() gin.HandlerFunc {
 		if path == "/resources/storage-usage" && method != "GET" {
 			allowed = false
 		}
+		if path == "/projects/:id/units/:unitId/shots/reorder" {
+			allowed = method == "PATCH"
+		}
+		if path == "/projects/:id/canvases/:canvasId/production-context" {
+			allowed = method == "GET" || method == "POST"
+		}
 		if strings.Contains(path, "/workflow") || strings.Contains(path, "/generate") || strings.Contains(path, "/execute") {
 			allowed = false
+		}
+		if (method == "POST" && path == "/projects/:id/workflows") || (method == "PATCH" && path == "/projects/:id/workflow-steps/:stepId") || (method == "POST" && path == "/projects/:id/workflow-steps/:stepId/task-output") {
+			allowed = true
 		}
 		if !allowed {
 			failService(c, kernel.Forbidden("此功能未在平台开放"))
@@ -85,5 +99,6 @@ func RegisterPlatformCreative(api *gin.RouterGroup, svc CanvasAPIService) {
 	RegisterDesktopUserDataRoutes(r, svc, svc.CanvasService(), svc.PromptService(), svc.AssetLibraryService(), svc.ResourceService(), svc.PlaybackService(), svc, svc, svc)
 	RegisterChunkedUploadRoutes(r, svc, false)
 	registerPlatformResourceImport(r, svc, svc.ResourceService())
+	registerCanvasProductionRoutes(r, svc)
 	RegisterProjectRoutes(r, svc, svc.ProjectService(), svc)
 }

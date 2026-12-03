@@ -231,6 +231,9 @@ func seedCanvas(base, canvasID string) error {
 	if owner := strings.TrimSpace(os.Getenv("BEEFTV_OWNER_TOKEN")); owner != "" {
 		req.Header.Set("X-Beeftv-Owner", owner)
 	}
+	if desktop := strings.TrimSpace(os.Getenv("BEEFTV_DESKTOP_TOKEN")); desktop != "" {
+		req.Header.Set("X-Desktop-Token", desktop)
+	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err

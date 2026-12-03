@@ -10,6 +10,7 @@ import (
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/operations"
+	"infinite-canvas/backend/internal/repository"
 
 	"gorm.io/gorm"
 )
@@ -141,7 +142,9 @@ func (s *Service) ReplaceProjectUnitShots(userID string, projectID string, unitI
 		return nil, err
 	}
 	if source.TaskID == "" {
-		if err := s.repo.ReplaceProjectUnitShotsActive(userID, projectID, unitID, shots, revisions, references, expectedIDs, expectedPointers, req.ExpectedRevision); err != nil {
+		if err := s.withProductionDeletion(userID, projectID, unitID, "", func(repo *repository.Repository) error {
+			return repo.ReplaceProjectUnitShotsActive(userID, projectID, unitID, shots, revisions, references, expectedIDs, expectedPointers, req.ExpectedRevision)
+		}); err != nil {
 			return nil, mapChapterApplyWriteError(err)
 		}
 		return shots, nil
@@ -153,6 +156,9 @@ func (s *Service) ReplaceProjectUnitShots(userID string, projectID string, unitI
 		return nil, err
 	}
 	outcome, err := operations.NewStore(s.repo.DB()).Run(context.Background(), source.runRequest(userID), func(tx *gorm.DB) ([]byte, error) {
+		if runErr := detachFinishedProductionTasks(s.repo.WithTx(tx), userID, projectID, unitID, ""); runErr != nil {
+			return nil, runErr
+		}
 		if runErr := s.repo.ReplaceProjectUnitShotsTx(tx, userID, projectID, unitID, shots, revisions, references, expectedIDs, expectedPointers, req.ExpectedRevision); runErr != nil {
 			return nil, runErr
 		}
@@ -206,7 +212,9 @@ func (s *Service) DeleteProjectShot(userID string, projectID string, shotID stri
 	if _, err := s.repo.ShotForProject(projectID, shotID); err != nil {
 		return err
 	}
-	return mapProjectWriteError(s.repo.DeleteProjectShotActive(userID, projectID, shotID, time.Now()))
+	return mapProjectWriteError(s.withProductionDeletion(userID, projectID, "", shotID, func(repo *repository.Repository) error {
+		return repo.DeleteProjectShotActive(userID, projectID, shotID, time.Now())
+	}))
 }
 
 func newShotRevision(userID string, shotID string, input ShotRevisionInput, fallbackDescription string, fallbackDuration int64, now time.Time) (model.ShotRevision, error) {

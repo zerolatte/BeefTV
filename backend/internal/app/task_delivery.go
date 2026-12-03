@@ -17,6 +17,10 @@ const generationDeliveryRecoveryInterval = taskdelivery.GenerationDeliveryRecove
 
 func (s *Service) DeliverSucceededTask(task model.Task) error {
 	err := s.generationDeliverer().Deliver(task)
+	if _, turnaround := localtask.CharacterTurnaroundAssetID(task.InputJSON); turnaround {
+		_, bindErr := s.finalizeCharacterTurnaroundTask(task)
+		err = errors.Join(err, bindErr)
+	}
 	if bindErr := s.recoverCanvasTaskBindings(task); bindErr != nil {
 		log.Printf("generation canvas bind deferred: task_id=%s error=%v", task.ID, bindErr)
 	}

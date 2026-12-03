@@ -39,9 +39,13 @@ export function EditorStoreProvider({
 }
 
 export function useEditorStoreContext(): EditorStore {
+    return useEditorStoreApi()();
+}
+
+export function useEditorStoreApi(): EditorStoreHook {
     const store = useContext(EditorStoreContext);
     if (!store) throw new Error("useEditorStoreContext must be used within <EditorStoreProvider>");
-    return store();
+    return store;
 }
 
 export function useEditorHostContext(): EditorHostContextValue {

@@ -31,6 +31,22 @@ type StyleExecutionPlanDocument struct {
 
 func ApplyGenerationStyleProfile(repo *repository.Repository, userID string, taskProjectID string, input *Input) error {
 	styleProfileJSON := metadataString(input.Metadata, "styleProfileJson")
+	shotID := metadataString(input.Metadata, "shotId")
+	revisionID := metadataString(input.Metadata, "shotRevisionId")
+	if shotID != "" && revisionID != "" {
+		projectID := metadataString(input.Metadata, "domainProjectId")
+		if _, err := repo.ProjectForUser(userID, projectID); err != nil {
+			return err
+		}
+		if _, err := repo.ShotForProject(projectID, shotID); err != nil {
+			return err
+		}
+		revision, err := repo.ShotRevisionForShot(shotID, revisionID)
+		if err != nil {
+			return err
+		}
+		styleProfileJSON = revision.StyleProfileJSON
+	}
 	if strings.TrimSpace(styleProfileJSON) == "" {
 		return nil
 	}
@@ -45,7 +61,7 @@ func ApplyGenerationStyleProfile(repo *repository.Repository, userID string, tas
 	if err != nil {
 		return fmt.Errorf("读取项目画风失败：%w", err)
 	}
-	if belongsToProject {
+	if belongsToProject && shotID == "" {
 		if strings.TrimSpace(storedProfileJSON) == "" {
 			if strings.TrimSpace(storedPresetID) == "" || strings.TrimSpace(profile.PresetID) != strings.TrimSpace(storedPresetID) {
 				return errors.New("项目画风已发生变化，请返回项目列表后重新打开当前项目再生成")

@@ -16,13 +16,12 @@ import { ModelPicker } from "@/components/model-picker";
 import { createStyleProfileSnapshot, parseStyleProfile, serializeStyleProfile } from "@/lib/canvas/style-profile";
 import { projectSummaryCompletion, projectSummaryStage } from "@/lib/project-workbench";
 import { settingsPath } from "@/lib/settings-navigation";
-import { PromptTemplateOperation, parseGeneratedStory, promptTemplateTaskPlaceholder, shortDramaOutlineVariables } from "@/lib/prompts";
-import { runBackendGenerationTask } from "@/services/api/generation-task";
-import { isPlatformCreditShortageHandled } from "@/services/platform-credit-shortage";
-import { createProject, deleteProject, duplicateProject, importProjectUnits, listProjectFolders, listProjects, moveProjectToFolder, updateProject, type ProjectSummary } from "@/services/api/projects";
+import { createProject, deleteProject, duplicateProject, listProjectFolders, listProjects, moveProjectToFolder, updateProject, type ProjectSummary } from "@/services/api/projects";
 import { modelDisplayName, useEffectiveConfig } from "@/stores/use-config-store";
 
 import { sourceTypeLabel } from "./detail/shared";
+import { createProjectStorySession, type ProjectStoryAction, type ProjectStoryState } from "./project-story-session";
+import { ProjectStoryDialog } from "./project-story-dialog";
 
 type ProjectForm = { name: string; aspectRatio: string; sourceType: string };
 
@@ -48,9 +47,15 @@ export default function ProjectsPage() {
     const [generatePerspective, setGeneratePerspective] = useState("第三人称");
     const [generateTone, setGenerateTone] = useState("平稳叙事");
     const [generateCharacterScale, setGenerateCharacterScale] = useState("3-4 个");
-    const [generating, setGenerating] = useState(false);
-    const [generationStatus, setGenerationStatus] = useState("");
-    const [generationPreview, setGenerationPreview] = useState("");
+    const [generationOpen, setGenerationOpen] = useState(false);
+    const [generation, setGeneration] = useState<ProjectStoryState | null>(null);
+    const storySession = useRef<ReturnType<typeof createProjectStorySession> | null>(null);
+    const mounted = useRef(true);
+    useEffect(() => {
+        mounted.current = true;
+        return () => { mounted.current = false; storySession.current?.stopObserving(); };
+    }, []);
+    const generating = generation?.busy || false;
     const [renamingProject, setRenamingProject] = useState<ProjectSummary["project"] | null>(null);
     const [renameValue, setRenameValue] = useState("");
     const foldersQuery = useQuery({ queryKey: ["project-folders"], queryFn: listProjectFolders });
@@ -75,6 +80,7 @@ export default function ProjectsPage() {
     }, [createForm, createOpen, createSource, storyDraft]);
 
     const generateStory = async () => {
+        if (storySession.current) { setGenerationOpen(true); return; }
         const story = storyDraft.trim();
         if (!story || generating) return;
         const textModel = generateModel || effectiveConfig.textModel;
@@ -92,48 +98,32 @@ export default function ProjectsPage() {
             }
             return;
         }
-        setGenerating(true);
-        setGenerationStatus("正在创建项目…");
-        setGenerationPreview("");
-        try {
-            const project = await createUniqueProjectName(story, selectedStyle);
-            setGenerationStatus("AI 正在生成故事大纲与章节…");
-            const result = await runBackendGenerationTask({
-                projectId: project.project.id,
-                mode: "text",
-                prompt: promptTemplateTaskPlaceholder("短剧大纲"),
-                config: { ...effectiveConfig, model: textModel, imageModel: textModel, videoModel: textModel, textModel },
-                metadata: {
-                    source: "project-story-generator",
-                    projectId: project.project.id,
-                    promptTemplateOperation: PromptTemplateOperation.ShortDramaOutline,
-                    promptTemplateVariables: shortDramaOutlineVariables({
-                        story,
-                        chapterCount: generateChapterCount,
-                        structure: generateStructure,
-                        wordCount: generateWordCount,
-                        perspective: generatePerspective,
-                        tone: generateTone,
-                        characterScale: generateCharacterScale,
-                        chapterLength: generateChapterLength,
-                    }),
-                },
-                onTextDelta: setGenerationPreview,
-            });
-            const answer = result.text || "";
-            const parsed = parseGeneratedStory(answer);
-            if (!parsed.chapters.length) throw new Error("AI 没有返回有效的章节内容，请重试");
-            setGenerationStatus(`正在导入 ${parsed.chapters.length} 个章节…`);
-            await importProjectUnits(project.project.id, parsed.chapters.map((chapter: { title: string; content: string }) => ({ kind: "chapter", title: chapter.title, sourceText: chapter.content })));
-            await queryClient.invalidateQueries({ queryKey: ["projects"] });
-            navigate(`/projects/${project.project.id}/overview`);
-        } catch (error) {
-            if (!isPlatformCreditShortageHandled(error)) message.error(error instanceof Error ? error.message : "AI 生成失败，请重试");
-        } finally {
-            setGenerating(false);
-            setGenerationStatus("");
-            setGenerationPreview("");
-        }
+        storySession.current = createProjectStorySession({
+            story, style: selectedStyle, chapterCount: generateChapterCount, structure: generateStructure, wordCount: generateWordCount,
+            perspective: generatePerspective, tone: generateTone, characterScale: generateCharacterScale, chapterLength: generateChapterLength,
+            config: { ...effectiveConfig, model: textModel, imageModel: textModel, videoModel: textModel, textModel },
+        }, (state) => {
+            if (mounted.current) setGeneration(state);
+        });
+        setGenerationOpen(true);
+        await continueStory("submit");
+    };
+    const continueStory = async (action: ProjectStoryAction) => {
+        const session = storySession.current;
+        if (!session) return;
+        const projectId = await session.run(action);
+        if (session.snapshot().projectId) void queryClient.invalidateQueries({ queryKey: ["projects"] });
+        if (mounted.current && projectId) navigate(`/projects/${projectId}/overview`);
+    };
+    const requestStoryAction = (action: ProjectStoryAction) => {
+        if (action !== "regenerate") { void continueStory(action); return; }
+        const confirmation = modal.confirm({
+            title: "重新生成章节？",
+            content: "将在已创建的项目中提交一次新的生成任务，可能再次计费。原任务与草稿会保留。",
+            okText: "确认重新生成", cancelText: "取消",
+            onOk: () => continueStory("regenerate"),
+        });
+        void confirmation.then(() => {}, () => {});
     };
     const loadMoreRef = useRef<HTMLDivElement>(null);
     const query = useInfiniteQuery({
@@ -246,13 +236,13 @@ export default function ProjectsPage() {
 
                             popoverClassName="agent-model-picker-popover"
                         />
-                        <Button type="default" icon={<Sparkles className="size-3.5" />} disabled={!storyDraft.trim() || generating} loading={generating} onClick={() => void generateStory()}>AI 生成章节</Button>
+                        <Button type="default" icon={<Sparkles className="size-3.5" />} disabled={!generation && !storyDraft.trim()} onClick={() => void generateStory()}>{generation ? generating ? "查看生成进度" : "查看上次生成" : "AI 生成章节"}</Button>
                         <Button type="primary" icon={<Plus className="size-3.5" />} onClick={() => openCreate(createSource)}>开始创作</Button>
                     </div>
                 <details className="story-launcher-options">
                     <summary>故事设置 · {generateChapterCount} 章 · {generatePerspective} · {generateTone}</summary>
                 <div className="story-launcher-controls">
-                    <label><span>章节数量</span><Select size="small" className="min-w-28" value={generateChapterCount} onChange={setGenerateChapterCount} options={[{ label: "3 章", value: "3" }, { label: "5 章", value: "5" }, { label: "8 章", value: "8" }, { label: "10 章", value: "10" }]} /></label>
+                    <label><span>章节数量</span><Select size="small" className="min-w-28" value={generateChapterCount} onChange={setGenerateChapterCount} options={[{ label: "2 章", value: "2" }, { label: "3 章", value: "3" }, { label: "5 章", value: "5" }, { label: "8 章", value: "8" }, { label: "10 章", value: "10" }]} /></label>
                     <label><span>叙事结构</span><Select size="small" className="min-w-32" value={generateStructure} onChange={setGenerateStructure} options={[{ label: "单线推进", value: "单线推进" }, { label: "双线并行", value: "双线并行" }, { label: "群像多线", value: "群像多线" }, { label: "反转嵌套", value: "反转嵌套" }]} /></label>
                     <label><span>章节篇幅</span><Select size="small" className="min-w-28" value={generateChapterLength} onChange={setGenerateChapterLength} options={[{ label: "精炼", value: "短" }, { label: "均衡", value: "中" }, { label: "丰满", value: "长" }]} /></label>
                     <label><span>单章字数</span><Select size="small" className="min-w-28" value={generateWordCount} onChange={setGenerateWordCount} options={[{ label: "500 字", value: "500" }, { label: "800 字", value: "800" }, { label: "1200 字", value: "1200" }, { label: "2000 字", value: "2000" }]} /></label>
@@ -272,7 +262,7 @@ export default function ProjectsPage() {
             {query.isLoading ? <WorkspaceLoadingState label="正在整理项目" detail="读取章节、画布与资产进度" /> : null}
             {!query.isLoading && !hasInitialError && rows.length ? (
                 <CollectionGrid className="library-grid project-library-grid">
-                    {rows.map((row) => <ProjectRow key={row.project.id} row={row} folders={foldersQuery.data?.folders || []} onDelete={() => modal.confirm({ title: "删除项目？", content: `项目章节、画布关联和素材归属将一并移除「${row.project.name}」，独立画布与素材库原始素材会保留。此操作不可撤销。`, okText: "删除项目", cancelText: "取消", okButtonProps: { danger: true }, onOk: () => deleteMutation.mutateAsync(row.project.id) })} onRename={() => { setRenameValue(row.project.name); setRenamingProject(row.project); }} onArchive={() => archiveMutation.mutate({ id: row.project.id, status: row.project.status === "archived" ? "active" : "archived" })} onDuplicate={async () => { await duplicateProject(row.project.id); await queryClient.invalidateQueries({ queryKey: ["projects"] }); message.success("项目副本已创建"); }} onMove={async (folderId) => { await moveProjectToFolder(row.project.id, folderId); await queryClient.invalidateQueries({ queryKey: ["projects"] }); message.success(folderId ? "项目已移动" : "项目已移出文件夹"); }} />)}
+                    {rows.map((row) => <ProjectRow key={row.project.id} row={row} folders={foldersQuery.data?.folders || []} onDelete={() => modal.confirm({ title: "删除项目？", content: `删除「${row.project.name}」及其章节、画布关联和素材归属，独立画布与素材库原始素材会保留。已有产物、定稿、剪辑或交付记录，或者生成任务仍在运行、可继续取回结果时，不能删除，可使用“归档项目”收起。已明确失败且无结果的任务不阻止删除。此操作不可撤销。`, okText: "删除项目", cancelText: "取消", okButtonProps: { danger: true }, onOk: () => deleteMutation.mutateAsync(row.project.id) })} onRename={() => { setRenameValue(row.project.name); setRenamingProject(row.project); }} onArchive={() => archiveMutation.mutate({ id: row.project.id, status: row.project.status === "archived" ? "active" : "archived" })} onDuplicate={async () => { await duplicateProject(row.project.id); await queryClient.invalidateQueries({ queryKey: ["projects"] }); message.success("项目副本已创建"); }} onMove={async (folderId) => { await moveProjectToFolder(row.project.id, folderId); await queryClient.invalidateQueries({ queryKey: ["projects"] }); message.success(folderId ? "项目已移动" : "项目已移出文件夹"); }} />)}
                 </CollectionGrid>
             ) : null}
             {!query.isLoading && !hasInitialError ? <div ref={loadMoreRef} className="library-load-more" aria-live="polite">
@@ -313,74 +303,10 @@ export default function ProjectsPage() {
                 onClose={() => setStylePickerOpen(false)}
                 onSelect={(preset) => { setSelectedStyle(preset); setStylePickerOpen(false); }}
             />
-            <Modal className="library-modal" title="AI 生成章节" open={generating} footer={null} closable={false} mask={{ closable: false }} keyboard={false} width={760}>
-                <div className="app-story-generating">
-                    <div className="app-story-generating-head">
-                        <span className="app-story-generating-mark"><Sparkles className="size-4" /></span>
-                        <div className="min-w-0">
-                            <p>AI 正在创作</p>
-                            <span className="block text-[var(--fs-tiny)] text-foreground/45">正在生成剧名、简介与章节</span>
-                        </div>
-                        {generateModel || effectiveConfig.textModel ? <span className="app-story-generating-model">{modelDisplayName(effectiveConfig, generateModel || effectiveConfig.textModel)}</span> : null}
-                    </div>
-                    <div className="app-story-generating-progress" aria-hidden="true" />
-                    <div className="app-story-generating-grid">
-                        <div className="app-story-generating-story">
-                            <span className="app-story-generating-caption">故事起点</span>
-                            <p>{storyDraft.trim() || "等待故事输入"}</p>
-                            <span className="app-story-generating-meta">{generateChapterCount} 章 · 每章约 {generateWordCount} 字 · {generateStructure} · {generatePerspective}</span>
-                            {selectedStyle ? <span className="app-story-generating-style"><img src={selectedStyle.imageUrl} alt="" /><span>{selectedStyle.title}</span></span> : null}
-                        </div>
-                        <ol className="app-story-generating-steps">
-                            {generationSteps.map((step) => {
-                                const state = generationStatus.startsWith(step.label) ? "is-active" : generationStepDone(step.label, generationStatus) ? "is-done" : "";
-                                return <li key={step.label} className={state}><span className="app-story-generating-step-dot" /><span>{step.label}</span><em>{state === "is-active" ? "进行中" : state === "is-done" ? "完成" : "等待"}</em></li>;
-                            })}
-                        </ol>
-                    </div>
-                    <div className="app-story-generating-preview">
-                        <div className="app-story-generating-preview-head"><span>实时草稿</span><span className="app-story-generating-live" /><em>{generationPreview ? "正在输出" : "等待模型输出"}</em></div>
-                        <pre>{generationPreview}</pre>
-                    </div>
-                </div>
-            </Modal>
+            <ProjectStoryDialog open={generationOpen} state={generation} modelLabel={generation ? modelDisplayName(generation.input.config, generation.input.config.textModel) : ""}
+                onClose={() => setGenerationOpen(false)} onAction={requestStoryAction} onOpenProject={() => generation?.projectId && navigate(`/projects/${generation.projectId}/overview`)} />
         </WorkspacePage>
     );
-}
-
-async function createUniqueProjectName(story: string, selectedStyle: CanvasStylePreset | null) {
-    const base = story.trim().slice(0, 24);
-    const buildInput = (name: string) => ({
-        name,
-        type: "short-drama" as const,
-        aspectRatio: "9:16",
-        sourceType: "blank",
-        description: story.trim(),
-        ...(selectedStyle ? { stylePresetId: selectedStyle.id, styleProfileJson: serializeStyleProfile(selectedStyle.profile || createStyleProfileSnapshot(selectedStyle)) } : {}),
-    });
-    let attempt = 0;
-    for (;;) {
-        try {
-            return await createProject(buildInput(attempt === 0 ? base : `${base}（${attempt + 1}）`));
-        } catch (error) {
-            const message = error instanceof Error ? error.message : "";
-            const uniqueConflict = message.includes("UNIQUE") || message.includes("projects.user_id") || message.includes("projects.name");
-            if (!uniqueConflict || attempt >= 5) throw error;
-            attempt += 1;
-        }
-    }
-}
-
-const generationSteps = [
-    { label: "正在创建项目" },
-    { label: "AI 正在生成故事大纲与章节" },
-    { label: "正在导入章节" },
-];
-
-function generationStepDone(label: string, status: string) {
-    if (label === "正在创建项目") return status.startsWith("AI 正在生成") || status.startsWith("正在导入");
-    if (label === "AI 正在生成故事大纲与章节") return status.startsWith("正在导入");
-    return false;
 }
 
 function ProjectRow({ row, folders, onDelete, onRename, onArchive, onDuplicate, onMove }: { row: ProjectSummary; folders: { id: string; name: string }[]; onDelete: () => void; onRename: () => void; onArchive: () => void; onDuplicate: () => Promise<void>; onMove: (folderId: string) => Promise<void> }) {

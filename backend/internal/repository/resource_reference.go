@@ -97,6 +97,15 @@ func (r *Repository) ResourceReferenceSnapshot(userID string, excludingAssetID s
 		return snapshot, err
 	}
 	snapshot.Direct = append(snapshot.Direct, exports...)
+	if r.db.Migrator().HasTable(&model.ProductionResourceReference{}) {
+		var refs []model.ProductionResourceReference
+		if err := r.db.Where("user_id = ? AND resource_id IN ?", userID, resourceIDs).Find(&refs).Error; err != nil {
+			return snapshot, err
+		}
+		for _, ref := range refs {
+			snapshot.Direct = append(snapshot.Direct, ResourceDirectReference{Kind: "制作剪辑或交付", ID: ref.OwnerID, Title: ref.UnitID, ResourceID: ref.ResourceID})
+		}
+	}
 	if r.db.Migrator().HasTable(&model.CanvasWorkflowResource{}) {
 		var refs []model.CanvasWorkflowResource
 		if err := r.db.Where("user_id = ? AND resource_id IN ?", userID, resourceIDs).Find(&refs).Error; err != nil {
@@ -289,6 +298,11 @@ func (r *Repository) ResourceReferenceSnapshot(userID string, excludingAssetID s
 		return snapshot, err
 	}
 	snapshot.Direct = append(snapshot.Direct, libraryRefs...)
+	revisions, err := productionRevisionDocuments(r.db, userID)
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.Documents = append(snapshot.Documents, revisions...)
 
 	return snapshot, nil
 }
@@ -328,6 +342,11 @@ func (r *Repository) AssetBusinessReferences(userID string, assetID string) ([]R
 	for _, project := range append(append(projects, shotProjects...), candidateProjects...) {
 		result = append(result, ResourceDirectReference{Kind: "项目", ID: project.ID, Title: project.Title})
 	}
+	history, err := productionRevisionAssetReferences(r.db, userID, assetID)
+	if err != nil {
+		return nil, err
+	}
+	result = append(result, history...)
 	return result, nil
 }
 
@@ -409,6 +428,16 @@ func (r *Repository) DeleteAssetAndResources(userID string, assetID string, reso
 // the delete transaction so a reference added after the service snapshot cannot
 // commit with the resource rows and outbox.
 func guardAssetDeletionReferences(tx *gorm.DB, userID string, assetID string, resourceIDs []string) error {
+	history, err := productionRevisionAssetReferences(tx, userID, assetID)
+	if err != nil {
+		return err
+	}
+	if len(history) > 0 {
+		return ErrResourceCleanupStillReferenced
+	}
+	if err := guardProductionRevisionResources(tx, userID, resourceIDs); err != nil {
+		return err
+	}
 	if err := guardAssetBusinessLinks(tx, assetID); err != nil {
 		return err
 	}
@@ -449,6 +478,7 @@ func guardAssetDeletionReferences(tx *gorm.DB, userID string, assetID string, re
 	}{
 		{&model.VoiceProfile{}, "sample_resource_id IN ?"},
 		{&model.ShotArtifact{}, "resource_id IN ?"},
+		{&model.ProductionResourceReference{}, "resource_id IN ?"},
 	} {
 		var count int64
 		if err := tx.Model(check.model).Where(check.query, resourceIDs).Count(&count).Error; err != nil {

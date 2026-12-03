@@ -180,6 +180,9 @@ export type ShotArtifact = {
     resourceId?: string;
     status: "pending" | "running" | "ready" | "failed" | "stale" | string;
     selected: boolean;
+    approvalRevision?: number;
+    needsReview?: boolean;
+    confirmedRevisionId?: string;
     metadataJson: string;
     createdAt: string;
     updatedAt: string;
