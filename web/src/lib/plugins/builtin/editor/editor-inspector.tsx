@@ -15,8 +15,8 @@ export function EditorInspector() {
         return (
             <div className="flex h-full flex-col bg-[var(--director-sequencer-surface)]">
                 <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
-                    <p className="text-xs text-[var(--director-dock-fg)]/60">未选中片段</p>
-                    <p className="max-w-[180px] text-[11px] leading-relaxed text-[var(--director-dock-fg)]/45">在时间线中点击片段后，可在此编辑属性</p>
+                    <p className="text-xs text-[var(--user-ink-muted)]">未选中片段</p>
+                    <p className="max-w-[180px] text-xs leading-[18px] text-[var(--user-ink-muted)]">在时间线中点击片段后，可在此编辑属性</p>
                 </div>
             </div>
         );
@@ -93,7 +93,7 @@ export function EditorInspector() {
 
 function SectionTitle({ children }: { children: React.ReactNode }) {
     return (
-        <h3 className="mb-2 mt-4 text-[10px] font-medium uppercase tracking-wider text-[var(--director-dock-fg)]/45 first:mt-0">
+        <h3 className="mb-2 mt-4 text-xs font-medium text-[var(--user-ink-muted)] first:mt-0">
             {children}
         </h3>
     );
@@ -111,24 +111,24 @@ function ClipSummary({ clip }: { clip: TimelineClip }) {
         <div>
             <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-[var(--director-dock-fg-strong)]">{kindLabel[clip.kind] ?? clip.kind}</span>
-                <span className="font-mono text-[10px] text-[var(--director-dock-fg)]/40">#{clip.id.slice(-6)}</span>
+                <span className="font-mono text-xs text-[var(--user-ink-muted)]">#{clip.id.slice(-6)}</span>
             </div>
-            <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
+            <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
                 <div className="flex items-baseline justify-between gap-2">
-                    <dt className="shrink-0 text-[var(--director-dock-fg)]/45">起点</dt>
-                    <dd className="tabular-nums text-[var(--director-dock-fg)]/80">{formatTimelineTime(clip.startMs)}</dd>
+                    <dt className="shrink-0 text-[var(--user-ink-muted)]">起点</dt>
+                    <dd className="tabular-nums text-[var(--user-ink)]">{formatTimelineTime(clip.startMs)}</dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
-                    <dt className="shrink-0 text-[var(--director-dock-fg)]/45">时长</dt>
-                    <dd className="tabular-nums text-[var(--director-dock-fg)]/80">{formatTimelineTime(clip.durationMs)}</dd>
+                    <dt className="shrink-0 text-[var(--user-ink-muted)]">时长</dt>
+                    <dd className="tabular-nums text-[var(--user-ink)]">{formatTimelineTime(clip.durationMs)}</dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
-                    <dt className="shrink-0 text-[var(--director-dock-fg)]/45">源起点</dt>
-                    <dd className="tabular-nums text-[var(--director-dock-fg)]/80">{formatTimelineTime(clip.sourceStartMs ?? 0)}</dd>
+                    <dt className="shrink-0 text-[var(--user-ink-muted)]">源起点</dt>
+                    <dd className="tabular-nums text-[var(--user-ink)]">{formatTimelineTime(clip.sourceStartMs ?? 0)}</dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
-                    <dt className="shrink-0 text-[var(--director-dock-fg)]/45">结束</dt>
-                    <dd className="tabular-nums text-[var(--director-dock-fg)]/80">{formatTimelineTime(clip.startMs + clip.durationMs)}</dd>
+                    <dt className="shrink-0 text-[var(--user-ink-muted)]">结束</dt>
+                    <dd className="tabular-nums text-[var(--user-ink)]">{formatTimelineTime(clip.startMs + clip.durationMs)}</dd>
                 </div>
             </dl>
         </div>
@@ -162,9 +162,9 @@ function PropertyField({
     return (
         <div className="mb-3">
             <div className="mb-1.5 flex items-center justify-between">
-                <span className="text-[11px] text-[var(--director-dock-fg)]/70">{label}</span>
+                <span className="text-xs font-medium text-[var(--user-ink-muted)]">{label}</span>
                 {type === "range" && (
-                    <span className="tabular-nums text-[10px] text-[var(--director-dock-fg)]/50">{displayValue}</span>
+                    <span className="tabular-nums text-xs text-[var(--user-ink-muted)]">{displayValue}</span>
                 )}
             </div>
             {type === "range" ? (

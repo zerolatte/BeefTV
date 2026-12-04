@@ -1,7 +1,6 @@
 import { App, Button, Dropdown, Form, Input, InputNumber, Modal, Popconfirm } from "antd";
-import { AppModal } from "@/components/ui/product/app-modal";
 import { Tooltip } from "@/components/ui/base/tooltip";
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 
@@ -36,7 +35,6 @@ import { SkillRuntimePicker, useSkillRuntimeCatalog } from "@/components/skills/
 import { ModelPicker } from "@/components/model-picker";
 import { WorkspaceState } from "@/components/layout/workspace-state";
 import { resolveProjectCanvasStyle } from "@/lib/canvas/canvas-style-catalog";
-import { decodeNovelText, splitTextIntoChapters } from "@/lib/canvas/canvas-document";
 import { navigateToSettings } from "@/lib/settings-navigation";
 import {
     createProjectAssetCandidates,
@@ -52,6 +50,7 @@ import {
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { listGenerationTasks, queryGenerationTask, type GenerationTask } from "@/services/api/task-center";
 import { isPlatformCreditShortageHandled } from "@/services/platform-credit-shortage";
+import { canRegenerateTaskOutcome, readTaskOutcome } from "@/lib/task-outcome";
 
 import { formatCount, formatTime, statusLabel, type ProjectDetailViewProps } from "./shared";
 import { chapterStoryboardAssets, chapterStoryboardCharacters, chapterStoryboardReplaceImpact } from "./chapter-storyboard-production";
@@ -59,9 +58,11 @@ import { chapterAssetsFromGenerationTask, chapterStoryboardFromGenerationTask, c
 import { createChapterStoryboardPreview, type ChapterStoryboardPreview, type PendingChapterStoryboard } from "./chapter-storyboard-preview";
 import { ChapterStoryboardPreviewModal } from "./chapter-storyboard-preview-modal";
 import { ChapterEditorToolbar } from "./chapter-editor-toolbar";
+import { ImportNovelModal } from "./chapter-novel-import";
+import { createChapterSubmissionLock, type ChapterSubmission } from "./chapter-submission-lock";
+import { ChapterAssetExtractionModal, ChapterAssetExtractionStatus, latestChapterAssetTask, updateChapterTaskSnapshot } from "./chapter-asset-extraction";
 
 const CHAPTER_ROW_HEIGHT = 62;
-const MAX_NOVEL_IMPORT_CHAPTERS = 2500;
 type ChapterOperationKind = "characters" | "storyboard";
 type ChapterOperation = { startedAt: number; taskId?: string };
 
@@ -88,6 +89,8 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
     const [draftHtml, setDraftHtml] = useState("");
     const [dirty, setDirty] = useState(false);
     const [characterExtractOpen, setCharacterExtractOpen] = useState(false);
+    const [characterSubmission, setCharacterSubmission] = useState<ChapterSubmission | null>(null);
+    const characterSubmissionLockRef = useRef(createChapterSubmissionLock());
     const [storyboardOpen, setStoryboardOpen] = useState(false);
     const [chapterOperations, setChapterOperations] = useState<Record<string, ChapterOperation>>({});
     const [completedChapterOperations, setCompletedChapterOperations] = useState<Record<string, true>>({});
@@ -135,6 +138,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
         refetchOnWindowFocus: true,
     });
     const selectedUnit = selectedUnitSummary;
+    const characterSubmitting = characterSubmission?.projectId === detail.project.id && characterSubmission.chapterId === selectedUnit?.id;
     const chapterNumberById = useMemo(() => new Map(orderedUnits.map((unit, index) => [unit.id, index + 1])), [orderedUnits]);
     const canvasCountByUnitId = useMemo(() => new Map(Object.entries(detail.unitCanvasCounts || {}).map(([unitId, count]) => [unitId, Number(count)])), [detail.unitCanvasCounts]);
     const storyboardImpact = useMemo(() => chapterStoryboardReplaceImpact(detail, selectedUnit?.id || ""), [detail, selectedUnit?.id]);
@@ -163,7 +167,8 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
     const characterOperation = selectedUnit ? chapterOperations[chapterOperationKey(selectedUnit.id, "characters")] || serverChapterOperations.get(chapterOperationKey(selectedUnit.id, "characters")) : undefined;
     const storyboardOperation = selectedUnit ? chapterOperations[chapterOperationKey(selectedUnit.id, "storyboard")] || serverChapterOperations.get(chapterOperationKey(selectedUnit.id, "storyboard")) : undefined;
     const pendingStoryboardRecovery = selectedUnit && pendingStoryboardRecoveries[selectedUnit.id]?.projectId === detail.project.id ? pendingStoryboardRecoveries[selectedUnit.id] : undefined;
-    const charactersGenerated = Boolean(selectedUnit && (completedChapterOperations[chapterOperationKey(selectedUnit.id, "characters")] || serverCompletedOperations.has(chapterOperationKey(selectedUnit.id, "characters")) || detail.assetCandidates.some((candidate) => candidate.unitId === selectedUnit.id && candidate.category === "character")));
+    const characterTask = latestChapterAssetTask(chapterTasksQuery.data || [], selectedUnit?.id || "");
+    const charactersGenerated = Boolean(characterTask && recoveredTaskIdsRef.current.has(characterTask.id));
     const storyboardGenerated = Boolean(selectedUnit && (completedChapterOperations[chapterOperationKey(selectedUnit.id, "storyboard")] || serverCompletedOperations.has(chapterOperationKey(selectedUnit.id, "storyboard")) || storyboardImpact.shotCount > 0));
     const visibleUnits = useMemo(() => {
         if (!deferredSearchQuery) return orderedUnits;
@@ -334,6 +339,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
         const key = chapterOperationKey(unitId, kind);
         const taskStartedAt = Date.parse(task.startedAt || task.createdAt);
         locallyOwnedTaskIdsRef.current.add(task.id);
+        queryClient.setQueryData<GenerationTask[]>(["project-chapter-generation-tasks", detail.project.id], current => updateChapterTaskSnapshot(current || [], task));
         setChapterOperations((current) => ({
             ...current,
             [key]: {
@@ -364,29 +370,69 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
         const created = await createProjectAssetCandidates(detail.project.id, candidates, "chapter_character_extract", {
             sourceTaskId: write.sourceTaskId,
         });
+        if (!isCurrentProject(detail.project.id)) return created.candidates.length;
+        recoveredTaskIdsRef.current.add(write.sourceTaskId);
         markChapterOperationCompleted(unitId, "characters");
         refreshProject();
         return created.candidates.length;
     };
     const extractCharacters = async () => {
+        if (!selectedUnit || characterOperation) return;
+        const submission = characterSubmissionLockRef.current.acquire(detail.project.id, selectedUnit.id);
+        if (!submission) return;
+        setCharacterSubmission(submission);
         let operationUnitId = "";
         try {
             const input = chapterAnalysisInput(selectedTextModel);
             if (!input) return;
+            // 提交前读取最新任务，其他页面刚启动的同章提取也不能重复提交。
+            const latest = latestChapterAssetTask((await chapterTasksQuery.refetch({ throwOnError: true })).data || [], input.chapterId);
+            if (!isCurrentProject(input.projectId) || currentContextRef.current.chapterId !== input.chapterId) return;
+            if (latest && !canRegenerateTaskOutcome(readTaskOutcome(latest))) {
+                message.info("本章已有未完成的提取任务，请先查看当前状态");
+                return;
+            }
             operationUnitId = input.chapterId;
             setCharacterExtractOpen(false);
             beginChapterOperation(operationUnitId, "characters");
             const assets = await extractChapterAssets(input, { onTaskUpdate: (task) => updateChapterOperation(operationUnitId, "characters", task) });
+            if (!isCurrentProject(input.projectId)) return;
             const freshCount = await storeExtractedAssets(operationUnitId, assets, { sourceTaskId: assets.taskId });
+            if (!isCurrentProject(input.projectId)) return;
             if (!freshCount) {
                 message.info("没有新增资产：提取为空或资产已存在");
                 return;
             }
             message.success(`已提取 ${freshCount} 个角色、场景或道具，请到项目资产确认`);
         } catch (error) {
-            if (!isPlatformCreditShortageHandled(error)) message.error(error instanceof Error ? error.message : "章节资产提取失败");
+            if (isCurrentProject(detail.project.id) && !isPlatformCreditShortageHandled(error)) message.error(error instanceof Error ? error.message : "章节资产提取失败");
         } finally {
-            if (operationUnitId) finishChapterOperation(operationUnitId, "characters");
+            if (characterSubmissionLockRef.current.release(submission) && mountedRef.current) {
+                setCharacterSubmission(current => current === submission ? null : current);
+            }
+            if (operationUnitId && isCurrentProject(detail.project.id)) {
+                finishChapterOperation(operationUnitId, "characters");
+                void chapterTasksQuery.refetch();
+            }
+        }
+    };
+    const openCharacterExtraction = () => {
+        setSelectedTextModel(effectiveConfig.textModel || effectiveConfig.model || effectiveConfig.textModels[0] || "");
+        setCharacterExtractOpen(true);
+    };
+    const refreshCharacterResult = async () => {
+        if (!characterTask || !selectedUnit || characterOperation) return;
+        const unitId = selectedUnit.id;
+        beginChapterOperation(unitId, "characters");
+        try {
+            const task = await queryGenerationTask(characterTask.id);
+            if (!isCurrentProject(detail.project.id)) return;
+            updateChapterOperation(unitId, "characters", task);
+            if (readTaskOutcome(task)?.phase === "ready") await storeExtractedAssets(unitId, { ...chapterAssetsFromGenerationTask(task), taskId: task.id }, { sourceTaskId: task.id });
+        } catch (error) {
+            if (isCurrentProject(detail.project.id)) message.error(error instanceof Error ? error.message : "提取结果读取失败");
+        } finally {
+            if (isCurrentProject(detail.project.id)) finishChapterOperation(unitId, "characters");
         }
     };
     const createStoryboard = async () => {
@@ -506,6 +552,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
                     if (!isCurrentProject(detail.project.id)) return;
                     if (kind === "characters") {
                         await storeExtractedAssets(taskChapterId, { ...chapterAssetsFromGenerationTask(completedTask), taskId: completedTask.id }, { sourceTaskId: completedTask.id });
+                        if (!isCurrentProject(detail.project.id)) return;
                         message.success("已恢复刷新前完成的章节资产提取结果");
                         recoveredTaskIdsRef.current.add(task.id);
                         continue;
@@ -636,11 +683,12 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
                                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[var(--fs-tiny)] text-foreground/38"><span>{dirty ? "有未保存修改" : `保存于 ${formatTime(selectedUnit.updatedAt)}`}</span><span>·</span><span>{formatCount(wordCount)} 字</span><span>·</span><span>{chapterCanvasCount(selectedUnit.id)} 个画布</span></div>
                             </div>
                             <div className="flex w-full min-w-0 max-w-full shrink-0 flex-wrap items-center justify-end gap-1.5 xl:w-auto">
-                                <Button size="small" icon={<UsersRound className="size-3.5" />} disabled={!selectedUnit || dirty || Boolean(characterOperation)} loading={Boolean(characterOperation)} onClick={() => { setSelectedTextModel(effectiveConfig.textModel || effectiveConfig.model || effectiveConfig.textModels[0] || ""); setCharacterExtractOpen(true); }} aria-label={characterOperation ? `提取角色、场景与道具，已运行 ${formatOperationElapsed(characterOperation.startedAt, operationNow)}` : "提取角色、场景与道具"}>{characterOperation ? `提取资产（已运行${formatOperationElapsed(characterOperation.startedAt, operationNow)}）` : charactersGenerated ? "提取资产（已生成）" : "提取角色、场景与道具"}</Button>
+                                <Button size="small" icon={<UsersRound className="size-3.5" />} disabled={!selectedUnit || dirty || Boolean(characterOperation) || Boolean(characterTask && !canRegenerateTaskOutcome(readTaskOutcome(characterTask)))} loading={Boolean(characterOperation)} onClick={openCharacterExtraction} aria-label={characterOperation ? `提取角色、场景与道具，已运行 ${formatOperationElapsed(characterOperation.startedAt, operationNow)}` : "提取角色、场景与道具"}>{characterOperation ? `提取资产（已运行${formatOperationElapsed(characterOperation.startedAt, operationNow)}）` : charactersGenerated ? "提取资产（已生成）" : "提取角色、场景与道具"}</Button>
                                 <Button size="small" type="primary" icon={<Clapperboard className="size-3.5" />} disabled={!selectedUnit || dirty || Boolean(storyboardOperation)} loading={Boolean(storyboardOperation)} onClick={() => { setSelectedTextModel(effectiveConfig.textModel || effectiveConfig.model || effectiveConfig.textModels[0] || ""); setSelectedSkillIds([]); setStoryboardOpen(true); }} aria-label={storyboardOperation ? `生成到分镜制作，已运行 ${formatOperationElapsed(storyboardOperation.startedAt, operationNow)}` : "生成到分镜制作"}>{storyboardOperation ? `生成到分镜制作（已运行${formatOperationElapsed(storyboardOperation.startedAt, operationNow)}）` : storyboardGenerated ? "生成到分镜制作（已生成）" : "生成到分镜制作"}</Button>
                                 <Button size="small" type={dirty ? "primary" : "default"} icon={dirty ? <Save className="size-3.5" /> : <Check className="size-3.5" />} disabled={!selectedUnit || !dirty || !draftTitle.trim() || saveMutation.isPending} loading={saveMutation.isPending} onClick={() => saveMutation.mutate()}>{dirty ? "保存" : "已保存"}</Button>
                             </div>
                         </header>
+                        <ChapterAssetExtractionStatus task={characterTask} busy={Boolean(characterOperation)} applied={charactersGenerated} disabled={dirty} onRetry={openCharacterExtraction} onRefresh={() => void refreshCharacterResult()} onViewAssets={() => navigate(`/projects/${detail.project.id}/assets`)} />
                         {pendingStoryboardRecovery ? (
                             <div className="shrink-0 border-b border-border/70 px-4 py-3">
                                 <Callout
@@ -662,19 +710,7 @@ export default function ProjectChaptersView({ detail, refreshProject }: ProjectD
             <CreateChapterModal open={createOpen} onClose={() => setCreateOpen(false)} loading={createMutation.isPending} onSubmit={(values) => createMutation.mutate(values)} />
             <ChapterStoryboardPreviewModal preview={storyboardPreview} onClose={() => setStoryboardPreview(null)} onApplied={finishStoryboardPreview} onFailed={refreshProject} />
             <ImportNovelModal open={importOpen} loading={importMutation.isPending} onClose={() => setImportOpen(false)} onImport={(chapters) => importMutation.mutate(chapters)} />
-            <Modal className="library-modal" title="提取章节角色、场景与道具" open={characterExtractOpen} width={500} okText="开始提取" cancelText="取消" okButtonProps={{ disabled: !selectedTextModel }} onCancel={() => setCharacterExtractOpen(false)} onOk={() => void extractCharacters()} styles={{ body: { paddingTop: 12 } }}>
-                <div className="grid gap-4">
-                    <div className="rounded-lg border border-border/70 bg-foreground/[.018] px-3 py-2.5">
-                        <div className="text-[var(--fs-tiny)] text-foreground/42">当前章节</div>
-                        <div className="mt-1 truncate text-sm font-medium text-foreground/85">{selectedUnit?.title}</div>
-                        <div className="mt-1 text-[var(--fs-tiny)] text-foreground/38">正文会交给本次选择的文本模型分析，提取结果进入“角色与资产”待确认列表。</div>
-                    </div>
-                    <label className="block">
-                        <span className="mb-1.5 block text-xs font-medium text-foreground/68">文本模型</span>
-                        <ModelPicker config={effectiveConfig} capability="text" value={selectedTextModel} onChange={setSelectedTextModel} variant="creation" fullWidth placeholder="选择用于提取角色、场景与道具的文本模型" onMissingConfig={() => navigateToSettings({ continueCreation: true })} />
-                    </label>
-                </div>
-            </Modal>
+            <ChapterAssetExtractionModal open={characterExtractOpen} busy={characterSubmitting || Boolean(characterOperation) || Boolean(characterTask && !canRegenerateTaskOutcome(readTaskOutcome(characterTask)))} chapterTitle={selectedUnit?.title} config={effectiveConfig} model={selectedTextModel} onModelChange={setSelectedTextModel} onMissingConfig={() => navigateToSettings({ continueCreation: true })} onCancel={() => setCharacterExtractOpen(false)} onSubmit={() => void extractCharacters()} />
             <Modal className="library-modal" title="生成章节分镜" open={storyboardOpen} width={560} okText={storyboardImpact.shotCount ? "重新生成分镜" : "生成分镜"} cancelText="取消" okButtonProps={{ disabled: !selectedTextModel }} onCancel={() => setStoryboardOpen(false)} onOk={() => void createStoryboard()} styles={{ body: { paddingTop: 12 } }}>
                 <div className="grid gap-4">
                     <div className="rounded-lg border border-border/70 bg-foreground/[.018] px-3 py-2.5">
@@ -722,61 +758,6 @@ function formatOperationElapsed(startedAt: number, now: number) {
 
 function CreateChapterModal({ open, onClose, loading, onSubmit }: { open: boolean; onClose: () => void; loading: boolean; onSubmit: (values: { title: string; sourceText?: string }) => void }) {
     return <Modal className="library-modal" title="添加章节" open={open} footer={null} destroyOnHidden onCancel={onClose} width={480} styles={{ body: { paddingTop: 12 } }}><Form layout="vertical" onFinish={onSubmit}><Form.Item name="title" label="章节标题" rules={[{ required: true, whitespace: true, message: "请输入章节标题" }]}><Input autoFocus placeholder="例如：雨夜归城" /></Form.Item><Form.Item name="sourceText" label="正文（可选）"><Input.TextArea rows={4} placeholder="创建后仍可继续编辑和排版" /></Form.Item><div className="flex justify-end gap-2"><Button onClick={onClose}>取消</Button><Button type="primary" htmlType="submit" loading={loading}>创建章节</Button></div></Form></Modal>;
-}
-
-function ImportNovelModal({ open, loading, onClose, onImport }: { open: boolean; loading: boolean; onClose: () => void; onImport: (chapters: Array<{ title: string; plainText: string }>) => void }) {
-    const fileInputRef = useRef<HTMLInputElement>(null);
-    const [text, setText] = useState("");
-    const [fileName, setFileName] = useState("");
-    const deferredText = useDeferredValue(text);
-    const chapters = useMemo(() => deferredText.trim() ? splitTextIntoChapters(deferredText).map((chapter) => ({ title: chapter.title, plainText: chapter.plainText })) : [], [deferredText]);
-    useEffect(() => { if (!open) { setText(""); setFileName(""); } }, [open]);
-    const readFile = async (event: ChangeEvent<HTMLInputElement>) => {
-        const file = event.target.files?.[0];
-        event.target.value = "";
-        if (!file) return;
-        setFileName(file.name);
-        setText(decodeNovelText(await file.arrayBuffer()));
-    };
-    return (
-        <AppModal flush title={null} open={open} footer={null} onCancel={onClose} width={760}>
-            <div className="flex min-h-[478px] flex-col">
-                <header className="flex h-12 shrink-0 items-center border-b border-border px-4"><div><h2 className="text-sm font-semibold">导入小说</h2><p className="mt-0.5 text-[var(--fs-tiny)] text-foreground/42">自动识别章节标题，确认后追加到当前项目</p></div></header>
-                <div className="grid min-h-[430px] flex-1 grid-cols-1 md:grid-cols-[minmax(0,1fr)_240px]">
-                <div className="border-b border-border p-3 md:border-b-0 md:border-r">
-                    <div className="mb-2 flex items-center justify-between gap-2"><div><div className="text-sm font-medium">小说正文</div><div className="mt-0.5 text-[var(--fs-label)] text-foreground/45">识别章节标题后追加到现有章节</div></div><Button size="small" icon={<FileUp className="size-3.5" />} onClick={() => fileInputRef.current?.click()}>{fileName || "选择 TXT"}</Button></div>
-                    <input ref={fileInputRef} type="file" accept=".txt,.md,text/plain,text/markdown" className="hidden" onChange={(event) => void readFile(event)} />
-                    <Input.TextArea value={text} onChange={(event) => setText(event.target.value)} rows={16} placeholder={'也可以直接粘贴小说正文，例如：\n\n第一章 雨夜来信\n正文……\n\n第二章 灯塔以北\n正文……'} className="!resize-none" />
-                </div>
-                <div className="flex min-h-0 flex-col">
-                    <div className="flex h-11 shrink-0 items-center justify-between border-b border-border px-3 text-xs"><span className="font-medium">拆分预览</span><span className="tabular-nums text-foreground/45">{chapters.length} 章</span></div>
-                    <ImportChapterPreview chapters={chapters} />
-                    <div className="flex shrink-0 items-center justify-between gap-2 border-t border-border p-3"><span className={`text-[var(--fs-tiny)] ${chapters.length > MAX_NOVEL_IMPORT_CHAPTERS ? "text-red-500" : "text-foreground/38"}`}>{chapters.length > MAX_NOVEL_IMPORT_CHAPTERS ? `最多一次导入 ${MAX_NOVEL_IMPORT_CHAPTERS.toLocaleString("zh-CN")} 章` : `支持最多 ${MAX_NOVEL_IMPORT_CHAPTERS.toLocaleString("zh-CN")} 章`}</span><div className="flex gap-2"><Button size="small" onClick={onClose}>取消</Button><Button size="small" type="primary" disabled={!chapters.length || chapters.length > MAX_NOVEL_IMPORT_CHAPTERS} loading={loading} onClick={() => onImport(chapters)}>导入 {chapters.length || ""} 章</Button></div></div>
-                </div>
-                </div>
-            </div>
-        </AppModal>
-    );
-}
-
-function ImportChapterPreview({ chapters }: { chapters: Array<{ title: string; plainText: string }> }) {
-    const scrollRef = useRef<HTMLDivElement>(null);
-    const virtualizer = useVirtualizer({
-        count: chapters.length,
-        getScrollElement: () => scrollRef.current,
-        estimateSize: () => 49,
-        overscan: 10,
-    });
-    return (
-        <div ref={scrollRef} className="thin-scrollbar min-h-0 flex-1 overflow-y-auto p-2">
-            {chapters.length ? <div className="relative w-full" style={{ height: virtualizer.getTotalSize() }}>
-                {virtualizer.getVirtualItems().map((virtualItem) => {
-                    const chapter = chapters[virtualItem.index];
-                    return <div key={`${chapter.title}-${virtualItem.index}`} className="absolute left-0 top-0 flex w-full gap-2 border-b border-border/60 px-1.5 py-2" style={{ height: virtualItem.size, transform: `translateY(${virtualItem.start}px)` }}><span className="w-8 shrink-0 pt-0.5 text-[var(--fs-tiny)] tabular-nums text-foreground/35">{String(virtualItem.index + 1).padStart(Math.max(2, String(chapters.length).length), "0")}</span><div className="min-w-0"><div className="truncate text-xs font-medium">{chapter.title}</div><div className="mt-0.5 text-[var(--fs-tiny)] text-foreground/40">{formatCount(chapter.plainText.length)} 字</div></div></div>;
-                })}
-            </div> : <div className="grid h-full place-items-center px-4 text-center text-xs leading-5 text-foreground/40">选择 TXT 文件或粘贴正文后，这里会显示拆分结果</div>}
-        </div>
-    );
 }
 
 function plainTextToHtml(value: string) {

@@ -18,7 +18,7 @@ syncActiveClientPlugins();
 const detail = {
     project:{id:"project",name:"两集制作验收",aspectRatio:"16:9"},
     units:[{id:"episode-a",title:"第一集"},{id:"episode-b",title:"第二集"}],
-    assets:[],shots:[],shotArtifacts:[],shotRevisions:[],shotReferences:[],workflows:[],tasks:[],
+    assets:[],shots:[],shotArtifacts:[{id:"existing-artifact",shotId:"existing-shot",type:"video",selected:true,resourceId:"existing-video"}],shotRevisions:[],shotReferences:[],workflows:[],tasks:[],
 } as unknown as ProjectDetail;
 
 function Harness() {

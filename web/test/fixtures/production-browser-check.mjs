@@ -9,6 +9,8 @@ try {
     await page.goto(url, { waitUntil: "domcontentloaded" });
     await page.getByRole("status").filter({ hasText: "已与服务端同步" }).waitFor();
     assert.doesNotMatch(await page.locator("body").innerText(), /插件未加载/);
+    await page.getByRole("button", { name: /已归档镜头/ }).waitFor();
+    assert.equal((await fetch(new URL("/test/asset-links", url)).then(r => r.json())).count, 0, "完整素材列表返回前不能重复登记已归档产物");
     assert.equal(await page.getByRole("button", { name: "转写", exact: true }).count(), 0);
     assert.equal(await page.getByRole("button", { name: "AI", exact: true }).count(), 0);
     await page.locator('button[aria-label="导出"]').click();

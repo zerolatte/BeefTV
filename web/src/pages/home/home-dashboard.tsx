@@ -1,63 +1,68 @@
-import { ArrowRight, Plus, RefreshCw } from "lucide-react";
-import { Link, useNavigate } from "react-router";
+import { ArrowRight } from "lucide-react";
+import { Link } from "react-router";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { isPlatformWorkspaceMode } from "@/services/workspace-mode";
 import type { CanvasLibrarySummary } from "@/services/api/workspace-data";
-import { ProjectPreview } from "@/components/canvas/canvas-project-card";
+import type { ProjectSummary } from "@/services/api/projects";
 import { instituteBrand } from "@/components/brand/institute-brand";
+import { PageHeader } from "@/components/layout/workspace-page";
 import { beefTVCapabilityItems } from "./home-data";
-function formatDate(value: string) {
-    const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return "刚刚更新";
-    return new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" }).format(date).replaceAll("/", "-");
-}
+import { HomeCreationEntries } from "./home-creation-entries";
+import { HomeCanvasCard, HomeDramaCard, HomeRecentSection, type HomeCollection } from "./home-recent-section";
 
-export function HomeDashboard({ projects, loading, error, onRetry }: { projects: CanvasLibrarySummary[]; loading: boolean; error: boolean; onRetry: () => void }) {
-    const navigate = useNavigate();
+export function HomeDashboard({ dramas, canvases, localCanvases }: { dramas: HomeCollection<ProjectSummary>; canvases: HomeCollection<CanvasLibrarySummary>; localCanvases: boolean }) {
     const institute = isPlatformWorkspaceMode();
     return (
-        <main className="beeftv-home" aria-label={institute ? `${instituteBrand.name}首页` : "BeefTV 首页"}>
-            {institute && <p className="beeftv-home-identity">{instituteBrand.name} · {instituteBrand.workbench}</p>}
-            <section className="beeftv-home-hero" aria-label="新建画布">
-                <span className="beeftv-home-dot-base" aria-hidden />
-                <button type="button" className="beeftv-home-create" onClick={() => navigate("/canvas?mode=new")}>
-                    <span className="beeftv-home-create-icon"><Plus /></span>
-                    <span className="beeftv-home-create-title">新建画布创作</span>
-                </button>
-            </section>
-
-            <nav className="beeftv-capabilities" aria-label="创作能力">
-                {beefTVCapabilityItems.filter((item) => item.id !== "agent" || (!isEmbeddedRuntime() && !isPlatformWorkspaceMode())).map(({ id, label, detail, to, icon: Icon, disabled }) => (
-                    disabled ? (
-                        <span key={id} className="beeftv-capability is-disabled" aria-disabled="true" title={`${label}：${detail}`}>
-                            <span className="beeftv-capability-icon"><Icon /></span>
-                            <strong>{label}</strong>
-                        </span>
-                    ) : (
-                        <Link key={id} to={to} className="beeftv-capability" title={detail}>
-                            <span className="beeftv-capability-icon"><Icon /></span>
-                            <strong>{label}</strong>
-                        </Link>
-                    )
-                ))}
-            </nav>
-
-            <section className="beeftv-home-section beeftv-recents">
-                <header className="beeftv-section-heading"><h2>最近项目</h2><Link to="/project">查看全部 <ArrowRight /></Link></header>
-                {error ? (
-                    <button className="beeftv-home-error" type="button" onClick={onRetry}><RefreshCw />画布读取失败，点击重试</button>
-                ) : (
-                    <div className="beeftv-recent-grid">
-                        {loading ? Array.from({ length: 4 }, (_, index) => <div className="beeftv-recent-card is-loading" key={index} />) : projects.length ? projects.map((project) => {
-                            return <Link to={`/canvas/${project.id}`} className="beeftv-recent-card" key={project.id}>
-                                <span className="beeftv-recent-preview"><ProjectPreview project={{ id: project.id, nodes: project.previewNodes }} emptyVariant="libtv" /></span>
-                                <span className="beeftv-recent-copy"><strong title={project.title || "未命名"}>{project.title || "未命名"}</strong><small>{formatDate(project.updatedAt)}</small></span>
-                                <ArrowRight className="beeftv-recent-arrow" />
-                            </Link>;
-                        }) : <button type="button" className="beeftv-recent-card is-empty" onClick={() => navigate("/canvas?mode=new")}><span className="beeftv-recent-preview"><Plus /></span><span className="beeftv-recent-copy"><strong>创建第一个画布</strong><small>让灵感有一个开始的地方</small></span></button>}
-                    </div>
-                )}
-            </section>
+        <main className="beeftv-home" aria-label={institute ? instituteBrand.name + "首页" : "BeefTV 首页"}>
+            <div className="beeftv-home-content">
+                <PageHeader title={institute ? instituteBrand.name + " · " + instituteBrand.workbench : "创作工作台"} />
+                <HomeCreationEntries />
+                <section className="beeftv-home-section" aria-labelledby="home-tools-title">
+                    <header className="beeftv-section-heading">
+                        <h2 id="home-tools-title">常用工具</h2>
+                        <span>从一个画面、一段声音开始</span>
+                    </header>
+                    <nav className="beeftv-capabilities" aria-label="创作能力">
+                        {beefTVCapabilityItems
+                            .filter((item) => item.id !== "agent" || (!isEmbeddedRuntime() && !institute))
+                            .map(({ id, label, detail, to, icon: Icon }) => (
+                                <Link key={id} to={to} className="beeftv-capability" title={detail}>
+                                    <span className="beeftv-capability-icon">
+                                        <Icon aria-hidden="true" />
+                                    </span>
+                                    <span className="beeftv-capability-copy">
+                                        <strong>{label}</strong>
+                                        <small>{detail}</small>
+                                    </span>
+                                    <ArrowRight className="beeftv-capability-arrow" aria-hidden="true" />
+                                </Link>
+                            ))}
+                    </nav>
+                </section>
+                <HomeRecentSection
+                    title="最近短剧项目"
+                    id="home-dramas"
+                    to="/projects"
+                    collection={dramas}
+                    emptyTitle="开始你的第一部短剧"
+                    emptyDetail="从故事出发，逐步完成角色、分镜与镜头制作。"
+                    createTo="/projects?create=1"
+                    createLabel="创建短剧项目"
+                    renderItem={(row) => <HomeDramaCard key={row.project.id} row={row} />}
+                />
+                <HomeRecentSection
+                    title="最近画布"
+                    id="home-canvases"
+                    to="/canvas"
+                    collection={canvases}
+                    note={localCanvases ? "来自本地工作区" : undefined}
+                    emptyTitle="给灵感一张自由画布"
+                    emptyDetail="自由连接图片、视频与音频，探索你的创作方式。"
+                    createTo="/canvas?mode=new"
+                    createLabel="新建画布"
+                    renderItem={(canvas) => <HomeCanvasCard key={canvas.id} canvas={canvas} />}
+                />
+            </div>
         </main>
     );
 }

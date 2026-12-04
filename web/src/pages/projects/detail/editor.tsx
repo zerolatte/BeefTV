@@ -213,6 +213,7 @@ export default function ProjectEditorView({ detail, unitId }: { detail: ProjectD
     const [rightCollapsed, setRightCollapsed] = useState(false);
     const [leftCollapsed, setLeftCollapsed] = useState(false);
     const [assets, setAssets] = useState<ProjectAsset[]>(detail.assets);
+    const [loadedAssetOwnerKey, setLoadedAssetOwnerKey] = useState<string | null>(null);
     const workbenchRef = useRef<HTMLDivElement | null>(null);
     const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -240,6 +241,7 @@ export default function ProjectEditorView({ detail, unitId }: { detail: ProjectD
                 return null;
             }
             setAssets(list);
+            setLoadedAssetOwnerKey(requestedOwnerKey);
             return list;
         } catch (error) {
             // 过期请求的错误不属于当前编辑器上下文，也不应产生误导性告警。
@@ -329,7 +331,8 @@ export default function ProjectEditorView({ detail, unitId }: { detail: ProjectD
         .map((a) => `resource:${a.resourceId}`)
         .join(",");
     useEffect(() => {
-        if (!canvasSyncKeys) return;
+        // 详情快照可能只含当前章节引用；必须等完整项目素材读取成功，才能判断产物是否缺失。
+        if (!canvasSyncKeys || loadedAssetOwnerKey !== assetOwnerKey) return;
         const keys = canvasSyncKeys.split(",");
         // 已同步过的(本会话 ref)或已存在于项目素材的(storageKey 命中)均跳过 ——
         // storageKey 与 assetFromUploadedResource 合成格式一致(resource:<id>)。
@@ -360,7 +363,7 @@ export default function ProjectEditorView({ detail, unitId }: { detail: ProjectD
         return () => {
             cancelled = true;
         };
-    }, [assets, canvasSyncKeys, projectId, refreshAssets]);
+    }, [assets, assetOwnerKey, loadedAssetOwnerKey, canvasSyncKeys, projectId, refreshAssets]);
 
     return (
         <EditorStoreProvider store={store} host={{ projectId, assets, refreshAssets }}>

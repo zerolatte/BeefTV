@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Home, Plug, Plus, Settings2, HardDrive, Sun, Moon, Coins, ShieldCheck } from "lucide-react";
+import { ChevronLeft, ChevronRight, Home, Plug, Plus, Settings2, HardDrive, Sun, Moon, Coins, ShieldCheck, Workflow } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
@@ -9,6 +9,7 @@ import { WorkspaceSidebarUpdate } from "@/components/layout/workspace-sidebar-up
 import { WorkspaceSidebarAccount } from "@/components/layout/workspace-sidebar-account";
 import { WorkspaceSidebarSocialLinks } from "@/components/layout/workspace-sidebar-social-links";
 import { Kbd } from "@/components/ui/base/kbd";
+import { SHORT_DRAMA_WORKFLOW_LABEL } from "@/constant/project-navigation";
 import { navigationTools, type NavigationToolSlug } from "@/constant/navigation-tools";
 import { aceternityMotion } from "@/lib/aceternity-motion";
 import "@/lib/plugins/builtin";
@@ -50,8 +51,8 @@ function buildNav(features: FeatureAvailability): { groups: WorkspaceNavGroup[];
     if (isPlatformWorkspaceMode()) return { groups: [{ items: [
         { id: "new", title: "新建画布", icon: Plus, to: "/canvas?mode=new" },
         { id: "home", title: "首页", icon: Home, to: "/" },
-        { id: "production", title: "制片项目", icon: Home, to: "/projects" },
-                { ...toolItem("canvas", "/canvas"), title: "自由画布" },
+        { id: "production", title: SHORT_DRAMA_WORKFLOW_LABEL, icon: Workflow, to: "/projects" },
+        { ...toolItem("canvas", "/canvas"), title: "自由画布" },
         { ...toolItem("assets", "/assets"), title: "资产" },
         { id: "credits", title: "我的积分", icon: Coins, to: "/credits" },
         ...(useUserStore.getState().user?.role === "admin" ? [{ id: "admin", title: "平台管理", icon: ShieldCheck, to: "/admin" }] : []),
@@ -65,7 +66,7 @@ function buildNav(features: FeatureAvailability): { groups: WorkspaceNavGroup[];
         {
             items: [
                 { id: "home", title: "首页", icon: Home, to: "/" },
-                { id: "production", title: "制片项目", icon: Home, to: "/projects" },
+                { id: "production", title: SHORT_DRAMA_WORKFLOW_LABEL, icon: Workflow, to: "/projects" },
                 { ...toolItem("canvas", "/canvas"), title: "自由画布" },
                 { ...toolItem("assets", "/assets"), title: "资产" },
                 { ...toolItem("skills", "/skills"), title: "技能" },

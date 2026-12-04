@@ -6,6 +6,7 @@ let endpoint:string;
 let server:ReturnType<typeof Bun.serve>;
 const timelines:Record<string,{revision:number;timeline:unknown}>={};
 let rejectSave=false;
+let assetLinkRequests=0;
 let browserHost:ChildProcess;
 
 beforeAll(async()=>{
@@ -28,6 +29,13 @@ beforeAll(async()=>{
         if(path==="/harness.js") return new Response(script,{headers:{"Content-Type":"text/javascript"}});
         if(path==="/style.css") return new Response(css,{headers:{"Content-Type":"text/css"}});
         if(path==="/test/state") return Response.json(timelines);
+        if(path==="/test/asset-links") return Response.json({ count:assetLinkRequests });
+        if(path==="/api/projects/project/assets"){
+            if(request.method==="POST"){ assetLinkRequests++; return Response.json({code:0,data:{asset:{}}}); }
+            // 模拟完整列表迟于章节快照到达，生成素材已使用不同资产 ID 归档。
+            await Bun.sleep(400);
+            return Response.json({code:0,data:{assets:[{id:"generated-asset",title:"已归档镜头",kind:"video",mediaType:"video",storageKey:"resource:existing-video",category:"material",status:"confirmed",versionCount:1,usages:[]}]}});
+        }
         if(path==="/test/conflict" && request.method==="POST") { rejectSave = true; return Response.json({ok:true}); }
         if(path.endsWith("/timeline")){
             const unit=path.split("/").at(-2)!;

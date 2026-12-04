@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { listWorkspaceCanvasProjectsPage, type CanvasLibrarySummary } from "@/services/api/workspace-data";
+import { listProjects } from "@/services/api/projects";
 import { isLocalWorkspaceMode } from "@/services/workspace-mode";
 import { listCanvasWorkspaceProjectRoots, previewNodesForWorkspaceProject } from "@/lib/canvas/canvas-workspace-project";
 import { HomeDashboard } from "./home-dashboard";
@@ -18,12 +19,17 @@ export default function HomePage() {
     const localMode = isLocalWorkspaceMode() || storageMode === "local";
     const query = useQuery({
         queryKey: ["beeftv-home-canvases", userId],
-        queryFn: () => listWorkspaceCanvasProjectsPage({ page: 1, pageSize: 4, sort: "updated" }),
+        queryFn: ({ signal }) => listWorkspaceCanvasProjectsPage({ page: 1, pageSize: 8, sort: "updated", signal }),
         enabled: !localMode && Boolean(userId) && sessionHydrated,
+    });
+    const dramaQuery = useQuery({
+        queryKey: ["projects", "home-summary", userId],
+        queryFn: () => listProjects({ page: 1, pageSize: 4 }),
+        enabled: sessionHydrated,
     });
     const localSummaries = useMemo<CanvasLibrarySummary[]>(() => listCanvasWorkspaceProjectRoots(localProjects)
         .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-        .slice(0, 4)
+        .slice(0, 8)
         .map((project) => ({
             ...project,
             nodeCount: project.nodes.length,
@@ -31,5 +37,9 @@ export default function HomePage() {
         })), [localProjects]);
     const projects = localMode ? localSummaries : query.data?.projects || [];
 
-    return <HomeDashboard projects={projects} loading={!sessionHydrated || !localHydrated || (!localMode && Boolean(userId) && query.isPending)} error={!localMode && query.isError} onRetry={() => void query.refetch()} />;
+    return <HomeDashboard
+        dramas={{ items: dramaQuery.data?.projects || [], loading: !sessionHydrated || dramaQuery.isPending, error: dramaQuery.isError, onRetry: () => void dramaQuery.refetch() }}
+        canvases={{ items: projects, loading: !sessionHydrated || (localMode ? !localHydrated : Boolean(userId) && query.isPending), error: !localMode && query.isError, onRetry: () => void query.refetch() }}
+        localCanvases={localMode}
+    />;
 }
