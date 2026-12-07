@@ -17,11 +17,12 @@ type ApproveShotRequest struct {
 	ExpectedRevision int64  `json:"expectedRevision"`
 }
 
-func (s *Service) ProductionAssetVersions(userID, projectID, assetID string) ([]model.AssetVersion, error) {
+func (s *Service) ProductionAssetVersions(userID, projectID, assetID string) ([]AssetVersionView, error) {
 	if _, err := s.Owned(userID, projectID); err != nil {
 		return nil, err
 	}
-	if _, err := s.repo.AssetForUser(userID, assetID); err != nil {
+	asset, err := s.repo.AssetForUser(userID, assetID)
+	if err != nil {
 		return nil, err
 	}
 	linked, err := s.repo.ProjectAssetLinked(projectID, assetID)
@@ -31,7 +32,19 @@ func (s *Service) ProductionAssetVersions(userID, projectID, assetID string) ([]
 	if !linked {
 		return nil, kernel.BadAuthRequest("资产不属于当前项目")
 	}
-	return s.repo.AssetVersions(assetID)
+	versions, err := s.repo.AssetVersions(assetID)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]AssetVersionView, 0, len(versions))
+	for _, version := range versions {
+		summary, err := s.assetVersionSummary(version)
+		if err != nil {
+			return nil, err
+		}
+		result = append(result, AssetVersionView{AssetVersion: version, Representations: summary.Representations, IsPrimary: asset.PrimaryVersionID == version.ID})
+	}
+	return result, nil
 }
 
 func (s *Service) ApplyShotProjectStyle(userID, projectID, shotID, expected string) error {

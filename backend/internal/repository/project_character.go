@@ -44,8 +44,7 @@ func (r *Repository) AssetRepresentationsForTask(taskID string) ([]model.AssetRe
 func (r *Repository) UnboundCharacterTurnaroundTasks(userID string, projectID string) ([]model.Task, error) {
 	var tasks []model.Task
 	err := r.db.Where("user_id = ? AND project_id = ? AND status = ? AND type = ?", userID, projectID, model.TaskStatusSucceeded, "canvas_image").
-		Where("input_json LIKE ?", "%character_turnaround%").
-		Where("NOT EXISTS (SELECT 1 FROM asset_representations WHERE asset_representations.task_id = tasks.id AND role IN ('primary', 'turnaround_sheet') AND resource_id <> '' GROUP BY asset_version_id HAVING COUNT(DISTINCT role) = 2)").
+		Where("((input_json LIKE ? AND NOT EXISTS (SELECT 1 FROM asset_representations WHERE asset_representations.task_id = tasks.id AND role IN ('primary', 'turnaround_sheet') AND resource_id <> '' GROUP BY asset_version_id HAVING COUNT(DISTINCT role) = 2)) OR ((input_json LIKE ? OR input_json LIKE ?) AND NOT EXISTS (SELECT 1 FROM asset_representations WHERE asset_representations.task_id = tasks.id AND role = 'primary' AND resource_id <> '')))", "%character_turnaround%", "%scene_image%", "%prop_image%").
 		Order("created_at asc").Limit(100).Find(&tasks).Error
 	return tasks, err
 }

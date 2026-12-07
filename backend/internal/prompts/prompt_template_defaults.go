@@ -13,6 +13,8 @@ const (
 	OperationCharacterExtract     = "character_extract"
 	OperationChapterAssetsExtract = "chapter_assets_extract"
 	OperationCharacterTurnaround  = "character_turnaround"
+	OperationSceneImage           = "scene_image"
+	OperationPropImage            = "prop_image"
 	OperationShortDramaOutline    = "short_drama_outline"
 	OperationSkillDraft           = "skill_draft"
 )
@@ -104,6 +106,18 @@ func defaultPromptDefinitions() []PromptOperationDefinition {
 			DefaultContent: `制作专业人物三视图设定表。画面严格分成三个等宽竖向区域，从左到右依次为正面全身、右侧面全身、背面全身。三个视角必须是同一角色、同一服装、同一发型、同一体型和同一比例，采用站立中性姿势，完整显示头顶到脚底。背景使用纯净中性浅色和均匀设定稿光线，只负责分离轮廓，不得改变项目画风的绘画或渲染媒介。禁止文字、边框、道具说明、表情变化和额外人物。`,
 		},
 		{
+			Operation: OperationSceneImage, Label: "场景空间设定图", Category: "生成", OutputType: "text",
+			Description:    "按场景版本和项目画风生成空间布局、环境与光照一致的设定图。",
+			Variables:      []PromptTemplateVariable{{Label: "资产名称", Placeholder: "{{资产名称}}"}, {Label: "项目画风", Placeholder: "{{项目画风}}"}, {Label: "资产设定", Placeholder: "{{资产设定}}"}},
+			DefaultContent: "生成一张完整的场景空间设定图。清晰展示主要空间布局、出入口、前中后景、环境材质和可信光源，遵循给定时代与项目视觉媒介，便于后续镜头保持空间一致。不添加无依据的人物、文字、水印或多格拼贴。",
+		},
+		{
+			Operation: OperationPropImage, Label: "道具单体展示图", Category: "生成", OutputType: "text",
+			Description:    "按道具版本和项目画风生成形状、材质与用途明确的单体展示图。",
+			Variables:      []PromptTemplateVariable{{Label: "资产名称", Placeholder: "{{资产名称}}"}, {Label: "项目画风", Placeholder: "{{项目画风}}"}, {Label: "资产设定", Placeholder: "{{资产设定}}"}},
+			DefaultContent: "生成一张道具单体展示图。完整展示主体轮廓、结构、材质、比例与关键细节，使用简洁中性背景和清晰光照，遵循项目视觉媒介。只展示指定物品，不添加人物、装饰文字、水印、尺寸标线或多格拼贴。",
+		},
+		{
 			Operation: OperationShortDramaOutline, Label: "短剧大纲", Category: "项目", OutputType: "json", SchemaKey: "short-drama-outline/v1",
 			Description:    "根据一句话故事生成短剧标题、简介和章节正文，供项目创建导入。",
 			Variables:      []PromptTemplateVariable{{Label: "章节数量", Placeholder: "{{章节数量}}"}, {Label: "叙事结构", Placeholder: "{{叙事结构}}"}, {Label: "每章字数", Placeholder: "{{每章字数}}"}, {Label: "叙事视角", Placeholder: "{{叙事视角}}"}, {Label: "整体基调", Placeholder: "{{整体基调}}"}, {Label: "角色规模", Placeholder: "{{角色规模}}"}, {Label: "章节篇幅", Placeholder: "{{章节篇幅}}"}},
@@ -135,6 +149,8 @@ func protectedPromptContext(operation string, values map[string]string) string {
 		}, "\n\n")
 	case OperationCharacterTurnaround:
 		return strings.Join([]string{"【角色名称】\n" + values["角色名称"], "【项目画风】\n" + values["项目画风"], "【角色设定】\n" + values["角色设定"]}, "\n\n")
+	case OperationSceneImage, OperationPropImage:
+		return strings.Join([]string{"【资产名称】\n" + values["资产名称"], "【项目画风】\n" + values["项目画风"], "【资产设定】\n" + values["资产设定"]}, "\n\n")
 	case OperationShortDramaOutline:
 		return strings.Join([]string{
 			"【用户故事】\n" + values["用户故事"],

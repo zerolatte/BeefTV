@@ -146,7 +146,7 @@ func (f Failure) IsModeration() bool {
 
 func (f Failure) BlocksAutomaticRetry() bool {
 	_, preparation := referencePreparationCopies[f.ProviderCode]
-	if f.Uncertain || preparation {
+	if f.Uncertain || preparation || strings.EqualFold(f.ProviderCode, QueueFullProviderCode) {
 		return true
 	}
 	switch f.Category {
@@ -742,6 +742,10 @@ func normalizeFailure(failure Failure) Failure {
 	}
 	if failure.Category == CategorySubmissionUncertain {
 		failure.Uncertain = true
+	}
+	if failure.Category == CategoryConcurrency && strings.EqualFold(failure.ProviderCode, QueueFullProviderCode) && !failure.Uncertain {
+		failure.Reason = "上游生成队列已满"
+		failure.Action = "请稍后手动重新生成"
 	}
 	applyRetryable(&failure)
 	if message := failure.serverMessage(); message != "" {

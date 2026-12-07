@@ -213,7 +213,7 @@ func imageTaskEnded(err error) bool {
 	if errors.As(err, &media) {
 		return !media.Pending()
 	}
-	return errors.As(err, &preparation) || errors.As(err, &notSent) || beeftv.IsDefiniteMediaRejection(err)
+	return errors.As(err, &preparation) || errors.As(err, &notSent) || beeftv.IsDefiniteMediaRejection(err) || generation.DefiniteImageQueueRejection(err)
 }
 
 func (s *Service) DeferImageRecovery(task model.Task) error {
@@ -471,8 +471,11 @@ func (s *Service) SendImageSubmissionWithMode(ctx context.Context, task model.Ta
 		if singleReplay {
 			return nil, "", imageRecoveryError{sendErr}
 		}
-		if DefiniteImageInputRejection(sendErr) && (row.ResponseAccepted || row.SendCount > 1) {
+		if generation.DefiniteImageRejection(sendErr) && (row.ResponseAccepted || row.SendCount > 1) {
 			return nil, "", imageRecoveryError{sendErr}
+		}
+		if generation.DefiniteImageQueueRejection(sendErr) {
+			return nil, "", sendErr
 		}
 		if !row.ResponseAccepted && DefiniteMidjourneyCountRejection(sendErr) {
 			return nil, "", sendErr
@@ -506,7 +509,7 @@ func (s *Service) SendImageSubmissionWithMode(ctx context.Context, task model.Ta
 }
 
 func RetrySameImageSubmission(err error) bool {
-	if DefiniteMidjourneyCountRejection(err) {
+	if DefiniteMidjourneyCountRejection(err) || generation.DefiniteImageQueueRejection(err) {
 		return false
 	}
 	var preparation generation.RequestPreparationError

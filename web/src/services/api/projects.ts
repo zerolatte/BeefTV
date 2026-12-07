@@ -71,6 +71,15 @@ export type ProjectAsset = {
     previewText?: string;
     updatedAt: string;
     character?: CharacterCardSummary;
+    currentVersion?: {
+        id: string;
+        version: number;
+        status: string;
+        definition: Record<string, unknown>;
+        prompt: string;
+        note: string;
+        representations: CharacterRepresentation[];
+    };
     source?: string;
 };
 
@@ -319,6 +328,7 @@ export type ProjectCanvasPage = {
 
 export type ProjectAssetPage = {
     assets: ProjectAsset[];
+    generatableTotal: number;
     categoryCounts: Record<string, number>;
     folderCounts: Record<string, number>;
     page: number;
@@ -329,6 +339,7 @@ export type ProjectAssetPage = {
 
 export type ProjectAssetCandidatePage = {
     candidates: ProjectAssetCandidate[];
+    categoryCounts: Record<string, number>;
     page: number;
     pageSize: number;
     total: number;
@@ -522,8 +533,12 @@ export function deleteProjectAssetFolder(projectId: string, folderId: string) {
     return http.delete<{ id: string }>(`/projects/${encodeURIComponent(projectId)}/asset-folders/${encodeURIComponent(folderId)}`);
 }
 
-export function createProjectAssetVersion(projectId: string, assetId: string, input: { prompt?: string; definitionJson?: string; note?: string }) {
+export function createProjectAssetVersion(projectId: string, assetId: string, input: { expectedPrimaryVersionId?: string; prompt?: string; definitionJson?: string; note?: string }) {
     return http.post<{ version: { id: string; assetId: string; version: number; status: string } }>(`/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/versions`, input);
+}
+
+export function adoptProjectAssetVersion(projectId: string, assetId: string, versionId: string, expectedPrimaryVersionId: string) {
+    return http.post<{ asset: ProjectAsset }>(`/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/adopt`, { expectedPrimaryVersionId });
 }
 
 export function listVoiceProfiles() {

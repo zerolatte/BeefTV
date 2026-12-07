@@ -10,6 +10,7 @@ import (
 )
 
 func registerProjectAssetRoutes(r *gin.RouterGroup, owners workspaceOwners, projects *localproject.Service) {
+	registerProjectAssetBatchConfirmRoutes(r, owners, projects)
 	r.GET("/projects/:id/assets", func(c *gin.Context) {
 		user, err := currentUser(c, owners)
 		if err != nil {
@@ -293,7 +294,7 @@ func registerProjectAssetRoutes(r *gin.RouterGroup, owners workspaceOwners, proj
 		}
 		version, err := projects.CreateProjectAssetVersion(user.ID, c.Param("id"), c.Param("assetId"), req)
 		if err != nil {
-			failService(c, err)
+			failProjectAssetAction(c, err)
 			return
 		}
 		ok(c, gin.H{"version": version})

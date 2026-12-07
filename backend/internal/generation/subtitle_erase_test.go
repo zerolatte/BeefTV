@@ -454,6 +454,11 @@ func TestManagedEnvelopeSubtitleEraseCancelAndReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sqlDB.Close() })
 	if err := db.AutoMigrate(&model.Task{}, &model.RouteAttempt{}, &model.ImageSubmission{}); err != nil {
 		t.Fatal(err)
 	}

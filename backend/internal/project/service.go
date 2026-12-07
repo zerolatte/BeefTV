@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"infinite-canvas/backend/internal/kernel"
@@ -29,8 +30,10 @@ type Dependencies struct {
 // Service owns project identity, folders, units, revision, canvas membership,
 // workflow steps, asset versions, characters and shots.
 type Service struct {
-	repo      *repository.Repository
-	workflows Workflows
+	repo                *repository.Repository
+	workflows           Workflows
+	assetGeneration     AssetGenerationDependencies
+	assetGenerationLoop atomic.Bool
 }
 
 func New(repo *repository.Repository, deps Dependencies) *Service {

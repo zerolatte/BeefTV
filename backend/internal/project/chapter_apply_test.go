@@ -671,6 +671,8 @@ func openFileProjectService(t *testing.T, path string) (*Service, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 先于 TempDir 清理关闭所有打开的句柄；测试中显式重启关闭可重复执行。
+	t.Cleanup(func() { closeDB(t, db) })
 	if err := db.AutoMigrate(
 		&model.Project{},
 		&model.ProjectFolder{},

@@ -30,6 +30,7 @@ type OutcomeFacts struct {
 	CreditFinalized         bool
 	CreditCharged           bool
 	CharacterBindingPending bool
+	AssetBindingPending     bool
 }
 
 func ComputeOutcome(task model.Task, resultState string, facts OutcomeFacts) Outcome {
@@ -40,6 +41,9 @@ func ComputeOutcome(task model.Task, resultState string, facts OutcomeFacts) Out
 		return out("running", "blocked", "task_running")
 	}
 	if task.Status == model.TaskStatusSucceeded {
+		if facts.AssetBindingPending && resultState == ResultStateReady {
+			return out("retrievable", "blocked", "asset_binding_pending")
+		}
 		if facts.CharacterBindingPending && resultState == ResultStateReady {
 			return out("retrievable", "blocked", "character_binding_pending")
 		}

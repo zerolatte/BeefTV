@@ -50,6 +50,7 @@ func newTestService(t *testing.T, workflows Workflows) (*Service, *gorm.DB) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { closeDB(t, db) })
 	if err := db.AutoMigrate(
 		&model.Project{},
 		&model.ProjectFolder{},
@@ -61,6 +62,8 @@ func newTestService(t *testing.T, workflows Workflows) (*Service, *gorm.DB) {
 		&model.ProjectAssetLink{},
 		&model.ProjectAssetFolder{},
 		&model.ProjectAssetCandidate{},
+		&model.AssetGenerationBatch{}, &model.AssetGenerationBatchItem{},
+		&model.PromptTemplate{}, &model.UserPromptCustomization{},
 		&model.Asset{},
 		&model.AssetVersion{},
 		&model.AssetRepresentation{},

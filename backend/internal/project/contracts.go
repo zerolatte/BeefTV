@@ -155,9 +155,10 @@ type UpdateProjectAssetRequest struct {
 }
 
 type CreateAssetVersionRequest struct {
-	Prompt         string `json:"prompt"`
-	DefinitionJSON string `json:"definitionJson"`
-	Note           string `json:"note"`
+	ExpectedPrimaryVersionID string  `json:"expectedPrimaryVersionId"`
+	Prompt                   *string `json:"prompt"`
+	DefinitionJSON           *string `json:"definitionJson"`
+	Note                     *string `json:"note"`
 }
 
 type ProjectAssetFilter struct {
@@ -263,6 +264,7 @@ type AssetSummary struct {
 	UpdatedAt        time.Time                `json:"updatedAt"`
 	Source           string                   `json:"source,omitempty"`
 	Character        *CharacterCardSummary    `json:"character,omitempty"`
+	CurrentVersion   *AssetVersionSummary     `json:"currentVersion,omitempty"`
 }
 
 type CharacterDetail struct {
@@ -388,21 +390,23 @@ type UnitWorkspace struct {
 }
 
 type AssetCandidatePage struct {
-	Candidates []model.ProjectAssetCandidate `json:"candidates"`
-	Page       int                           `json:"page"`
-	PageSize   int                           `json:"pageSize"`
-	Total      int64                         `json:"total"`
-	HasMore    bool                          `json:"hasMore"`
+	CategoryCounts map[string]int64              `json:"categoryCounts"`
+	Candidates     []model.ProjectAssetCandidate `json:"candidates"`
+	Page           int                           `json:"page"`
+	PageSize       int                           `json:"pageSize"`
+	Total          int64                         `json:"total"`
+	HasMore        bool                          `json:"hasMore"`
 }
 
 type AssetPage struct {
-	Assets         []AssetSummary   `json:"assets"`
-	CategoryCounts map[string]int64 `json:"categoryCounts"`
-	FolderCounts   map[string]int64 `json:"folderCounts"`
-	Page           int              `json:"page"`
-	PageSize       int              `json:"pageSize"`
-	Total          int64            `json:"total"`
-	HasMore        bool             `json:"hasMore"`
+	GeneratableTotal int64            `json:"generatableTotal"`
+	Assets           []AssetSummary   `json:"assets"`
+	CategoryCounts   map[string]int64 `json:"categoryCounts"`
+	FolderCounts     map[string]int64 `json:"folderCounts"`
+	Page             int              `json:"page"`
+	PageSize         int              `json:"pageSize"`
+	Total            int64            `json:"total"`
+	HasMore          bool             `json:"hasMore"`
 }
 
 // Snapshot is the project-owned slice of a workbench read. Task summaries stay

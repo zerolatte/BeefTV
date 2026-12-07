@@ -141,7 +141,11 @@ func (s *Service) ProjectAssetCandidatesPage(userID string, projectID string, pa
 	if err != nil {
 		return AssetCandidatePage{}, err
 	}
-	return AssetCandidatePage{Candidates: candidates, Page: page, PageSize: pageSize, Total: total, HasMore: int64(page*pageSize) < total}, nil
+	counts, err := s.repo.ProjectAssetCandidateFacets(projectID, unitID, status, query)
+	if err != nil {
+		return AssetCandidatePage{}, err
+	}
+	return AssetCandidatePage{Candidates: candidates, CategoryCounts: counts, Page: page, PageSize: pageSize, Total: total, HasMore: int64(page*pageSize) < total}, nil
 }
 
 func (s *Service) ProjectAssetsPage(userID string, projectID string, page int, pageSize int, category string, mediaType string, status string, folderID *string, query string) (AssetPage, error) {
@@ -182,5 +186,9 @@ func (s *Service) ProjectAssetsPage(userID string, projectID string, page int, p
 	for _, row := range folderRows {
 		folderCounts[row.Key] = row.Count
 	}
-	return AssetPage{Assets: summaries, CategoryCounts: categoryCounts, FolderCounts: folderCounts, Page: page, PageSize: pageSize, Total: total, HasMore: int64(page*pageSize) < total}, nil
+	generatableTotal, err := s.repo.GeneratableProjectAssetCount(userID, projectID, category, mediaType, status, folderID, query)
+	if err != nil {
+		return AssetPage{}, err
+	}
+	return AssetPage{Assets: summaries, CategoryCounts: categoryCounts, FolderCounts: folderCounts, GeneratableTotal: generatableTotal, Page: page, PageSize: pageSize, Total: total, HasMore: int64(page*pageSize) < total}, nil
 }

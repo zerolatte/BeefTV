@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"infinite-canvas/backend/internal/generation"
-	"infinite-canvas/backend/internal/mediaattempt"
 )
 
 func TestCompleteHTTPRejectionEvidence(t *testing.T) {
@@ -33,7 +32,7 @@ func TestCompleteHTTPRejectionEvidence(t *testing.T) {
 		{"server-error", providerHTTPError{StatusCode: 500}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := mediaattempt.DefiniteImageInputRejection(tc.err); got != tc.rejected {
+			if got := generation.DefiniteImageRejection(tc.err); got != tc.rejected {
 				t.Fatalf("rejection=%v want=%v", got, tc.rejected)
 			}
 		})

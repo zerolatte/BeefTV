@@ -65,19 +65,24 @@ func SummaryForOutput(task model.Task) Summary {
 func ClientContextFromInput(raw string) *ClientContext {
 	var input struct {
 		Metadata struct {
-			Source          string `json:"source"`
-			SceneID         string `json:"sceneId"`
-			NodeID          string `json:"nodeId"`
-			ConversationID  string `json:"conversationId"`
-			MessageID       string `json:"messageId"`
-			BatchIndex      int    `json:"batchIndex"`
-			BatchCount      int    `json:"batchCount"`
-			DomainProjectID string `json:"domainProjectId"`
-			ChapterID       string `json:"chapterId"`
-			Operation       string `json:"operation"`
-			ShotID          string `json:"shotId"`
-			WorkflowStepID  string `json:"workflowStepId"`
-			ArtifactType    string `json:"artifactType"`
+			AssetID                string `json:"assetId"`
+			SourceAssetVersionID   string `json:"sourceAssetVersionId"`
+			AssetOperation         string `json:"assetOperation"`
+			AssetGenerationBatchID string `json:"assetGenerationBatchId"`
+			AssetGenerationItemID  string `json:"assetGenerationItemId"`
+			Source                 string `json:"source"`
+			SceneID                string `json:"sceneId"`
+			NodeID                 string `json:"nodeId"`
+			ConversationID         string `json:"conversationId"`
+			MessageID              string `json:"messageId"`
+			BatchIndex             int    `json:"batchIndex"`
+			BatchCount             int    `json:"batchCount"`
+			DomainProjectID        string `json:"domainProjectId"`
+			ChapterID              string `json:"chapterId"`
+			Operation              string `json:"operation"`
+			ShotID                 string `json:"shotId"`
+			WorkflowStepID         string `json:"workflowStepId"`
+			ArtifactType           string `json:"artifactType"`
 		} `json:"metadata"`
 	}
 	if json.Unmarshal([]byte(raw), &input) != nil {
@@ -85,6 +90,15 @@ func ClientContextFromInput(raw string) *ClientContext {
 	}
 	metadata := input.Metadata
 	ctx := &ClientContext{NodeID: metadata.NodeID}
+	if metadata.AssetID != "" && metadata.SourceAssetVersionID != "" && metadata.DomainProjectID != "" {
+		switch metadata.AssetOperation {
+		case "character_turnaround", "scene_image", "prop_image":
+			ctx.DomainProjectID = metadata.DomainProjectID
+			ctx.AssetID, ctx.SourceAssetVersionID, ctx.AssetOperation = metadata.AssetID, metadata.SourceAssetVersionID, metadata.AssetOperation
+			ctx.AssetGenerationBatchID, ctx.AssetGenerationItemID = metadata.AssetGenerationBatchID, metadata.AssetGenerationItemID
+			return ctx
+		}
+	}
 	if metadata.Source == "director-panorama" && metadata.SceneID != "" {
 		ctx.Source = metadata.Source
 		ctx.SceneID = metadata.SceneID
@@ -384,7 +398,7 @@ func OutcomeFactsForTasks(repo *repository.Repository, tasks []model.Task, stage
 		if task.Status != model.TaskStatusQueued && task.Status != model.TaskStatusRunning && task.Status != model.TaskStatusSucceeded {
 			ids = append(ids, task.ID)
 		}
-		if _, turnaround := CharacterTurnaroundAssetID(task.InputJSON); turnaround && task.Status == model.TaskStatusSucceeded {
+		if _, turnaround := AssetVisualTarget(task.InputJSON); turnaround && task.Status == model.TaskStatusSucceeded {
 			characterIDs = append(characterIDs, task.ID)
 		}
 	}
@@ -402,8 +416,13 @@ func OutcomeFactsForTasks(repo *repository.Repository, tasks []model.Task, stage
 	facts := make(map[string]OutcomeFacts, len(tasks))
 	for _, task := range tasks {
 		f := OutcomeFacts{Unreadable: err != nil || creditErr != nil, RequestNotSent: task.Stage == stageRequestNotSent}
-		if _, turnaround := CharacterTurnaroundAssetID(task.InputJSON); turnaround && task.Status == model.TaskStatusSucceeded {
-			f.CharacterBindingPending = characterErr != nil || !CharacterTurnaroundBindingComplete(characterRepresentations[task.ID])
+		if identity, visual := AssetVisualTarget(task.InputJSON); visual && task.Status == model.TaskStatusSucceeded {
+			pending := characterErr != nil || !AssetVisualBindingComplete(identity, characterRepresentations[task.ID])
+			if identity.Operation == "character_turnaround" {
+				f.CharacterBindingPending = pending
+			} else {
+				f.AssetBindingPending = pending
+			}
 		}
 		if reservation, ok := settlements[task.ID]; ok {
 			f.CreditFinalized = reservation.State == "settled"

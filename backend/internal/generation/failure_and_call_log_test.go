@@ -81,8 +81,8 @@ func TestEnrichAPICallLogPayloadNeverTreatsTraceRequestIDOrFailedCreateAsProvide
 			t.Fatalf("extractExplicitProviderJobID = %q, err=%v", explicitID, err)
 		}
 		resultErr := ProtocolResultError("invalid parameter", explicitID, body)
-		if DefiniteImageInputRejection(resultErr) {
-			t.Fatalf("failed create with accepted task_id must not be DefiniteImageInputRejection: %v", resultErr)
+		if DefiniteImageRejection(resultErr) {
+			t.Fatalf("已有任务编号的失败响应不能被判断为明确拒绝: %v", resultErr)
 		}
 	})
 }

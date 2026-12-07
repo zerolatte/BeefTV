@@ -10,15 +10,16 @@ import (
 
 // 三视图复用通用交付登记的资源，只在完整绑定角色新版本后确认完成。
 func (s *Service) FinalizeCharacterTurnaroundTask(task model.Task, inputJSON string, outputs []localtask.CanonicalOutput) (bool, error) {
-	assetID, turnaround := localtask.CharacterTurnaroundAssetID(inputJSON)
+	identity, turnaround := localtask.AssetVisualTarget(inputJSON)
 	if !turnaround || task.Status != model.TaskStatusSucceeded {
 		return false, nil
 	}
 	projectID := strings.TrimSpace(task.ProjectID)
-	if projectID == "" || assetID == "" {
-		return false, errors.New("三视图任务缺少项目或角色标识")
+	if projectID == "" || identity.AssetID == "" {
+		return false, errors.New("资产生成任务缺少项目或资产标识")
 	}
-	bound, err := s.CharacterTurnaroundBound(task.ID)
+	representations, err := s.repo.AssetRepresentationsForTask(task.ID)
+	bound := localtask.AssetVisualBindingComplete(identity, representations)
 	if err != nil || bound {
 		return false, err
 	}
@@ -34,15 +35,16 @@ func (s *Service) FinalizeCharacterTurnaroundTask(task model.Task, inputJSON str
 		}
 	}
 	if resourceID == "" {
-		return false, errors.New("三视图图片正在取回，请继续取回原任务")
+		return false, errors.New("资产图片正在取回，请继续取回原任务")
 	}
-	if err := s.BindCharacterTurnaround(task.UserID, projectID, assetID, task.ID, resourceID, task.Prompt); err != nil {
-		if bound, checkErr := s.CharacterTurnaroundBound(task.ID); checkErr == nil && bound {
-			return false, nil
+	if identity.SourceVersionID == "" && identity.Operation == "character_turnaround" {
+		// 旧任务没有冻结版本字段，只对历史三视图保留原取回入口。
+		if err := s.BindCharacterTurnaround(task.UserID, projectID, identity.AssetID, task.ID, resourceID, task.Prompt); err != nil {
+			return false, err
 		}
-		return false, err
+		return true, nil
 	}
-	return true, nil
+	return s.finalizeAssetVisual(task, identity, resourceID)
 }
 
 func (s *Service) CharacterTurnaroundBound(taskID string) (bool, error) {

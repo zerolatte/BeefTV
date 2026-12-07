@@ -123,7 +123,7 @@ func (s *Service) admit(userID string, req CreateRequest) (*model.Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !textReplay {
+	if !textReplay && !req.PrepareOnly {
 		if s.store == nil {
 			return nil, localStorageFailed(errStoreRequired)
 		}
@@ -137,19 +137,20 @@ func (s *Service) admit(userID string, req CreateRequest) (*model.Task, error) {
 	}
 
 	task := model.Task{
-		ID:        s.newID(),
-		UserID:    userID,
-		TraceID:   req.TraceID,
-		RequestID: req.RequestID,
-		ProjectID: req.ProjectID,
-		Type:      taskType,
-		Status:    model.TaskStatusQueued,
-		Stage:     "等待队列调度",
-		Progress:  5,
-		Prompt:    prompt,
-		Operation: req.Operation,
-		Provider:  req.Provider,
-		Model:     req.Model,
+		ID:             s.newID(),
+		UserID:         userID,
+		TraceID:        req.TraceID,
+		RequestID:      req.RequestID,
+		ProjectID:      req.ProjectID,
+		Type:           taskType,
+		Status:         model.TaskStatusQueued,
+		Stage:          "等待队列调度",
+		Progress:       5,
+		Prompt:         prompt,
+		Operation:      req.Operation,
+		Provider:       req.Provider,
+		Model:          req.Model,
+		AdmissionLease: req.AdmissionLease,
 	}
 	if textReplay {
 		task.Status = model.TaskStatusTextReplay

@@ -60,7 +60,7 @@ func drainError(message string) error {
 }
 
 func activeLimitError(limit int) error {
-	return kernel.BadAuthRequest(fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", limit))
+	return &kernel.AppError{Status: kernel.CodeTooManyRequests, Code: kernel.CodeTooManyRequests, Reason: "active_task_limit", Message: fmt.Sprintf("同时排队或运行的任务最多 %d 个，请等待已有任务完成", limit), Retryable: true, Cause: repository.ErrActiveTaskLimit}
 }
 
 func mapPersistError(err error, req CreateRequest, present Presenter, limit int) (*model.Task, error) {

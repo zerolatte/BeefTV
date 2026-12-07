@@ -208,49 +208,22 @@ func (r *Repository) ProjectCanvasUnitLinksForCanvases(projectID string, canvasI
 func (r *Repository) ProjectAssetCandidatesPage(projectID string, page int, pageSize int, unitID string, status string, category string, queryText string) ([]model.ProjectAssetCandidate, int64, error) {
 	var candidates []model.ProjectAssetCandidate
 	var total int64
-	query := r.db.Model(&model.ProjectAssetCandidate{}).Where("project_id = ?", projectID)
-	if value := strings.TrimSpace(unitID); value != "" {
-		query = query.Where("unit_id = ?", value)
-	}
-	if value := strings.TrimSpace(status); value != "" {
-		query = query.Where("status = ?", value)
-	}
-	if value := strings.TrimSpace(category); value != "" {
-		query = query.Where("category = ?", value)
-	}
-	if value := strings.TrimSpace(queryText); value != "" {
-		query = query.Where("LOWER(name) LIKE ?", "%"+strings.ToLower(value)+"%")
-	}
+	query := projectAssetCandidateQuery(r.db, projectID, unitID, status, category, queryText)
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	err := query.Order("created_at desc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&candidates).Error
+	err := query.Order("created_at desc, id asc").Offset((page - 1) * pageSize).Limit(pageSize).Find(&candidates).Error
 	return candidates, total, err
 }
 
 func (r *Repository) ProjectAssetsPage(userID string, projectID string, page int, pageSize int, category string, mediaType string, status string, folderID *string, queryText string) ([]model.Asset, int64, error) {
 	var assets []model.Asset
 	var total int64
-	query := r.db.Table("assets").Joins("JOIN project_asset_links ON project_asset_links.asset_id = assets.id").Where("assets.user_id = ? AND project_asset_links.project_id = ?", userID, projectID)
-	if value := strings.TrimSpace(category); value != "" {
-		query = query.Where("assets.category = ?", value)
-	}
-	if value := strings.TrimSpace(mediaType); value != "" {
-		query = query.Where("assets.kind = ?", value)
-	}
-	if value := strings.TrimSpace(status); value != "" {
-		query = query.Where("assets.status = ?", value)
-	}
-	if folderID != nil {
-		query = query.Where("project_asset_links.folder_id = ?", strings.TrimSpace(*folderID))
-	}
-	if value := strings.TrimSpace(queryText); value != "" {
-		query = query.Where("LOWER(assets.title) LIKE ?", "%"+strings.ToLower(value)+"%")
-	}
+	query := projectAssetQuery(r.db, userID, projectID, category, mediaType, status, folderID, queryText)
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
-	err := query.Select("assets.*").Order("assets.updated_at desc").Offset((page - 1) * pageSize).Limit(pageSize).Scan(&assets).Error
+	err := query.Select("assets.*").Order("assets.updated_at desc, assets.id asc").Offset((page - 1) * pageSize).Limit(pageSize).Scan(&assets).Error
 	return assets, total, err
 }
 

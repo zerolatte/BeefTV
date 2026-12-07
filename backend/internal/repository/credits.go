@@ -63,6 +63,9 @@ func (r *Repository) AdmitCreditTask(task *model.Task, limit int, quoteID, reque
 		if quote.RequestHash != requestHash {
 			return creditError(409, "quote_mismatch", "请求已变化，请重新报价")
 		}
+		if err := validateAssetGenerationQuoteTx(tx, task, quote); err != nil {
+			return err
+		}
 		if !time.Now().Before(quote.ExpiresAt) {
 			return creditError(409, "quote_expired", "报价已过期，请重新报价")
 		}

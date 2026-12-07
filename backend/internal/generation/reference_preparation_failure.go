@@ -27,6 +27,9 @@ func persistedReferencePreparationFailure(raw string) (Failure, bool) {
 // Manual retry is a deliberate new submission; preparation failures never
 // authorize the automatic submission loop to send the same request again.
 func (f Failure) BlocksManualRetry() bool {
+	if !f.Uncertain && f.Category == CategoryConcurrency && strings.EqualFold(f.ProviderCode, QueueFullProviderCode) {
+		return false
+	}
 	copy, ok := referencePreparationCopies[f.ProviderCode]
 	if ok && !f.Uncertain && f.Category == CategoryProviderUnavailable && f.Reason == copy.reason && f.Action == copy.action {
 		return false

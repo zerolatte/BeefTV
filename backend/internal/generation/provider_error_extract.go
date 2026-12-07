@@ -120,6 +120,7 @@ var providerCodeCategories = map[string]FailureCategory{
 	"throttling":                         CategoryThrottled,
 	"too_many_requests":                  CategoryThrottled,
 	"resource_exhausted":                 CategoryThrottled,
+	QueueFullProviderCode:                CategoryConcurrency,
 	"channel_concurrency_wait_timeout":   CategoryConcurrency,
 	"channel_concurrency_unavailable":    CategoryConcurrency,
 	"unavailable":                        CategoryProviderUnavailable,

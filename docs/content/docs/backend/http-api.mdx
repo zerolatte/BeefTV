@@ -478,6 +478,31 @@ schema 3 另包含以下证据：
 
 `GET /projects/:id/chapter-apply-receipts?taskIds=` 查询最多 100 个任务的已提交回执。页面不以更新时间猜测是否写入；没有回执的分镜结果保留待核对，确认后可直接写入，不重新生成。
 
+### 项目资产确认与图片生成
+
+`POST /projects/:id/asset-candidates/confirm-batch` 接收 `{ selection }`。明确选择使用 `{ mode: "ids", ids: [...] }`；全部筛选结果使用 `{ mode: "filter", filter: { category?, query? }, excludedIds?: [...] }`。服务端先冻结匹配的待确认候选，再逐项确认新增，不自动按名称归并。每批最多 2000 项，超限拒绝而不截断。返回 `results` 和 `confirmedCount / alreadyConfirmedCount / failedCount`；每项包含 `candidateId`、`status`、成功的 `assetId` 或失败的 `reason / error`。一项失败不回滚已成功项；重复确认返回原资产，不重复创建。改变已确认候选的归并目标返回冲突。
+
+候选分页响应增加 `categoryCounts`，按章节、状态和关键词统计所有分类，不受当前分类页限制。资产分页响应增加 `generatableTotal`，表示当前分类、目录和关键词下可生成的角色、场景、道具总数；目录未传表示全部目录，空字符串表示根目录。选择和计数在数据库筛选阶段完成。
+
+页面在确认全部筛选结果前，先调用 `POST /projects/:id/asset-candidates/selection`，以同一 `{ selection }` 获取 `{ ids }` 固定清单，再按明确 ID 确认。写入超时后复用此清单重试，之后新增的候选不会被原操作处理。
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| `POST /projects/:id/asset-generation-batches` | 创建固定清单和报价预览，不提交模型；参数为 `operationId`、`selection`、`config`、可选 `capabilityOptions` 与 `regenerateExisting` |
+| `GET /projects/:id/asset-generation-batches` | 按 `page / pageSize` 查询持久批次，页面容量最多 50；`activeAssetIds` 返回当前项目全部进行中资产标识，不受历史分页限制 |
+| `GET /projects/:id/asset-generation-batches/:batchId` | 查询逐项受理回执和原任务状态 |
+| `POST /projects/:id/asset-generation-batches/:batchId/confirm` | 携带当前 `revision` 确认报价，后台开始逐项受理 |
+| `POST /projects/:id/asset-generation-batches/:batchId/requote` | 对未受理项重新报价，更新修订并等待再次确认 |
+| `POST /projects/:id/asset-generation-batches/:batchId/cancel` | 停止尚未受理项；已经创建的任务继续执行 |
+
+生成选择与批量确认共用 `selection`，另支持 `filter.folderId`。只处理角色、场景、道具；默认跳过已有主图的资产，`regenerateExisting: true` 才重新生成。每资产一张图片：角色三视图、场景空间设定图、道具单体展示图。服务端冻结来源版本、提示词模板结果、画风和模型参数，单条操作也使用单项批次。
+
+资产在任一项目仍有待生成、已受理或可取回的生成引用时，实际修改分类返回 `409 asset_generation_in_progress`；项目分类更新、加入其他项目和个人素材保存使用同一保护。同分类保存不受影响；已结束且允许释放的任务按权威摘要刷新引用后可修改分类。
+
+费用按实际受理的单项任务预占，沿用任务账本和退款机制；批次预览不预占整批费用。关闭页面或刷新不影响待受理项继续分派。活动任务达到上限时以 `active_task_limit` 等待，不扩大并发限制；报价准备本身不占活动任务名额。运行中的短期报价自然过期，只有与批准的价格版本、费用和模型配置完全一致时才续期；变化或余额不足暂停剩余项，重新确认只影响未受理项。受理响应丢失先按原操作标识查询，恢复不重复创建任务或预占积分。
+
+`GET /projects/:id/assets/:assetId/versions` 返回 `asset` 与 `versions`，包括设定、提示词、表示资源和 `isPrimary` 标记。创建版本需要 `expectedPrimaryVersionId`，省略的设定、提示词和图片保持继承；旧版本不会被原地修改。生成完成并物化资源后创建新版本，来源仍为当前主版本时自动采用，否则保留为待采用版本；批次条目的 `delivery: { versionId, adopted }` 表示实际交付版本及是否采用。`POST /projects/:id/assets/:assetId/versions/:versionId/adopt` 携带 `expectedPrimaryVersionId` 显式采用并校验原主版本。分镜的固定版本引用与既有角色声音保持；结果已生成但绑定未完成时继续取回原任务，不再次调用模型。
+
 新生成与刷新恢复的章节分镜统一先显示逐镜预览，不自动写入或跳转。打开预览时冻结实际写入的镜头正文、固定资产版本、`expectedRevision` 和 `expectedShotIds`，确认时仍携带原 `sourceTaskId`；关闭预览保留结果。写入失败保留预览与完整原因，项目或镜头集合冲突须关闭后重新核对当前版本再确认。
 
 `GET /projects/:id/canvases/:canvasId/production-context` 以 `unitId`、`shotId`、`stepKey` 读取待确认的画布制作关联及当前 `shotRevisionId`，读取不建立关联、不写工作流。前端回传入口只开放图片 `storyboard` 和视频 `video`，并要求画布已明确关联本集。`POST` 同一路径提交这些字段及原 `taskId`、明确选择的 `resourceId`，服务层核对账号、画布任务归属、成功状态、权威输出、本地资源就绪、媒体类型和镜头修订后登记候选；不创建、重试或下载任务，不写人工定稿。普通画布生成已持久化的资产版本会复用并幂等补齐项目关联，不复制资产版本。多输出任务必须明确资源，同一任务不能改绑其他镜头，旧修订记录仍保留。镜头版本冲突返回 `409 production_revision_conflict`，页面保留选择并要求重新核对。

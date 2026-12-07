@@ -310,13 +310,22 @@ func (r *Repository) AssetsForUserIDs(userID string, ids []string) ([]model.Asse
 }
 
 func (r *Repository) UpsertAsset(asset *model.Asset) error {
-	result := r.db.Model(&model.Asset{}).
-		Where("id = ? AND user_id = ?", asset.ID, asset.UserID).
-		Updates(map[string]any{"folder_id": asset.FolderID, "kind": asset.Kind, "category": asset.Category, "status": asset.Status, "primary_version_id": asset.PrimaryVersionID, "title": asset.Title, "payload_json": asset.PayloadJSON, "updated_at": asset.UpdatedAt})
-	if result.Error != nil || result.RowsAffected > 0 {
-		return result.Error
-	}
-	return r.db.Create(asset).Error
+	return withImmediateTransaction(r.db, func(tx *gorm.DB) error {
+		var current model.Asset
+		err := tx.First(&current, "id = ? AND user_id = ?", asset.ID, asset.UserID).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return tx.Create(asset).Error
+		}
+		if err != nil {
+			return err
+		}
+		if err := requireAssetCategoryChangeAllowedTx(tx, current, asset.Category); err != nil {
+			return err
+		}
+		return tx.Model(&model.Asset{}).
+			Where("id = ? AND user_id = ?", asset.ID, asset.UserID).
+			Updates(map[string]any{"folder_id": asset.FolderID, "kind": asset.Kind, "category": asset.Category, "status": asset.Status, "primary_version_id": asset.PrimaryVersionID, "title": asset.Title, "payload_json": asset.PayloadJSON, "updated_at": asset.UpdatedAt}).Error
+	})
 }
 
 func (r *Repository) DeleteAsset(userID string, id string) error {

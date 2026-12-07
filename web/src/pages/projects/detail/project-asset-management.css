@@ -1,0 +1,78 @@
+.project-assets-page .project-asset-section-heading,
+.project-assets-page .project-asset-selection-bar,
+.project-assets-page .project-asset-card-selection,
+.project-assets-page .project-asset-media-card-actions,
+.project-asset-dialog .project-asset-receipt-heading,
+.project-asset-dialog .project-asset-receipt-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.project-assets-page .project-asset-section-heading,
+.project-assets-page .project-asset-card-selection,
+.project-asset-dialog .project-asset-receipt-heading { justify-content: space-between; }
+.project-assets-page .project-asset-section-heading h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }
+.project-assets-page .project-asset-section-heading > span,
+.project-assets-page .project-asset-selection-count { color: var(--user-ink-muted); font-size: 12px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.project-assets-page .project-asset-selection-bar { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--user-border); border-radius: var(--user-radius-control); background: var(--user-surface); }
+.project-assets-page .project-asset-selection-actions { margin-left: auto; }
+.project-assets-page .project-asset-candidates { margin-bottom: 24px; }
+.project-assets-page .project-asset-candidate-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.project-assets-page .project-asset-candidate-card { display: flex; align-items: flex-start; gap: 10px; padding: 14px; border: 1px solid var(--user-border); border-radius: var(--user-radius-control); background: var(--user-surface); }
+.project-assets-page .project-asset-candidate-card[data-state="selected"] { background: var(--user-selected-bg, var(--user-surface-muted)); border-color: var(--user-border-strong); }
+.project-assets-page .project-asset-candidate-content { min-width: 0; flex: 1; }
+.project-assets-page .project-asset-candidate-content h4 { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 22px; font-weight: 500; color: var(--user-ink); }
+.project-assets-page .project-asset-candidate-content p { margin: 4px 0; font-size: 12px; line-height: 18px; color: var(--user-ink-muted); }
+.project-assets-page .project-asset-candidate-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+.project-assets-page .project-asset-card-selection { padding: 8px 10px; border-bottom: 1px solid var(--user-border); }
+.project-assets-page .project-asset-media-card-body { padding: 12px; }
+.project-assets-page .project-asset-media-card-body .project-asset-title-button { display: block; width: 100%; min-width: 0; }
+.project-assets-page .project-asset-media-card-body .project-asset-title-button > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 22px; font-weight: 500; }
+.project-assets-page .project-asset-media-card-meta { display: flex; align-items: center; gap: 10px; margin-top: 6px; color: var(--user-ink-muted); font-size: 12px; line-height: 18px; }
+.project-assets-page .project-asset-media-card-meta button { display: inline-flex; align-items: center; gap: 6px; color: var(--user-ink-muted); cursor: pointer; }
+.project-assets-page .project-asset-media-card-actions { gap: 4px; padding-top: 8px; border-top: 1px solid var(--user-border); }
+.project-assets-page .project-asset-muted,
+.project-asset-dialog .project-asset-muted { margin: 8px 0; font-size: 12px; line-height: 18px; color: var(--user-ink-muted); }
+.project-assets-page .project-asset-error,
+.project-asset-dialog .project-asset-error { margin: 12px 0; color: var(--status-error); font-size: 14px; line-height: 22px; overflow-wrap: anywhere; }
+.project-assets-page .project-asset-confirmation-errors { margin-bottom: 12px; color: var(--user-ink-muted); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+
+.project-asset-dialog .project-asset-dialog-shell { display: flex; flex-direction: column; min-height: 0; max-height: 85dvh; color: var(--user-ink); }
+.project-asset-dialog .project-asset-dialog-shell > header { flex: 0 0 auto; padding: 22px 48px 16px 24px; border-bottom: 1px solid var(--user-border); }
+.project-asset-dialog .project-asset-dialog-shell h2 { margin: 0; color: var(--user-ink); font-size: 16px; line-height: 22px; font-weight: 500; }
+.project-asset-dialog .project-asset-dialog-shell > header p { margin: 8px 0 0; color: var(--user-ink-muted); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.project-asset-dialog .project-asset-dialog-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px 24px; }
+.project-asset-dialog .project-asset-dialog-shell > footer { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--user-border); }
+.project-asset-dialog .project-asset-generation-items { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.project-asset-dialog .project-asset-generation-items > li { padding-top: 14px; border-top: 1px solid var(--user-border); }
+.project-asset-dialog .project-asset-receipt-heading strong { font-size: 14px; line-height: 22px; font-weight: 500; overflow-wrap: anywhere; }
+.project-asset-dialog .project-asset-receipt-heading > span,
+.project-asset-dialog .project-asset-receipt-actions details { color: var(--user-ink-muted); font-size: 12px; line-height: 18px; }
+.project-asset-dialog .project-asset-receipt-message { margin: 8px 0; font-size: 14px; line-height: 22px; color: var(--user-ink-muted); overflow-wrap: anywhere; }
+.project-asset-dialog .project-asset-receipt-actions code { display: block; max-width: 100%; margin-top: 6px; font-family: var(--font-mono); font-size: 12px; line-height: 20px; overflow-wrap: anywhere; }
+.project-asset-dialog summary { cursor: pointer; }
+.project-asset-dialog .project-asset-version-layout { display: grid; grid-template-columns: minmax(0, 1fr) 220px; gap: 20px; }
+.project-asset-dialog .project-asset-version-editor { min-width: 0; }
+.project-asset-dialog .project-asset-version-cover { display: block; max-width: 100%; width: 100%; max-height: 280px; object-fit: contain; margin-bottom: 20px; border-radius: var(--user-radius-control); background: var(--user-surface-muted); }
+.project-asset-dialog .project-asset-version-empty { display: grid; min-height: 140px; place-items: center; margin-bottom: 20px; padding: 20px; border: 1px solid var(--user-border); border-radius: var(--user-radius-control); color: var(--user-ink-muted); font-size: 14px; line-height: 22px; }
+.project-asset-dialog .project-asset-version-history h3 { margin: 0 0 12px; font-size: 16px; line-height: 24px; font-weight: 500; }
+.project-asset-dialog .project-asset-version-history button { display: grid; width: 100%; gap: 6px; margin-bottom: 8px; padding: 12px; text-align: left; background: var(--user-surface); border: 1px solid var(--user-border); border-radius: var(--user-radius-control); cursor: pointer; }
+.project-asset-dialog .project-asset-version-history button[aria-pressed="true"] { background: var(--user-selected-bg, var(--user-surface-muted)); border-color: var(--user-border-strong); }
+.project-asset-dialog .project-asset-version-history strong { color: var(--user-ink); font-size: 14px; line-height: 22px; font-weight: 500; }
+.project-asset-dialog .project-asset-version-history span { color: var(--user-ink-muted); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
+.project-asset-dialog .project-asset-version-history button:focus-visible,
+.project-assets-page .project-asset-media-card-meta button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+
+@media (max-width: 1100px) {
+    .project-assets-page .project-asset-candidate-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 720px) {
+    .project-assets-page .project-asset-candidate-grid { grid-template-columns: minmax(0, 1fr); }
+    .project-assets-page .project-asset-selection-actions { margin-left: 0; }
+    .project-asset-dialog .project-asset-version-layout { grid-template-columns: minmax(0, 1fr); }
+    .project-asset-dialog .project-asset-dialog-body { padding: 20px; }
+    .project-asset-dialog .project-asset-dialog-shell > header { padding-left: 20px; }
+    .project-asset-dialog .project-asset-dialog-shell > footer { padding: 14px 20px; }
+}

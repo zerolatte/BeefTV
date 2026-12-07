@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 31
+const CurrentSchemaVersion int64 = 32
 
 type localSchemaMigration struct {
 	Version   int64 `gorm:"primaryKey;autoIncrement:false"`
@@ -53,6 +53,7 @@ func LocalModels() []any {
 		&model.Resource{}, &model.ResourceDeletionJob{}, &model.UserDailyUploadUsage{}, &model.UserUploadReservation{}, &model.ArkPrivateAssetBinding{},
 		&model.Asset{}, &model.AssetFolder{}, &model.AssetVersion{}, &model.AssetRepresentation{},
 		&model.ProjectAssetLink{}, &model.ProjectAssetFolder{}, &model.ProjectAssetCandidate{},
+		&model.AssetGenerationBatch{}, &model.AssetGenerationBatchItem{},
 		&model.VoiceProfile{}, &model.CharacterVoiceBinding{},
 		&model.Project{}, &model.ProjectFolder{}, &model.StyleProfile{}, &model.ProjectUnit{}, &model.CanvasUnitLink{},
 		&model.Shot{}, &model.ShotRevision{}, &model.ShotArtifact{}, &model.ShotAssetReference{},
@@ -167,6 +168,9 @@ func canonicalLocalMigrations() []localMigration {
 				return err
 			}
 			return ensureSQLiteColumn(tx, "shot_revisions", "style_profile_json", "TEXT NOT NULL DEFAULT '{}'")
+		}},
+		{version: 32, name: "asset-generation-batches", apply: func(tx *gorm.DB) error {
+			return tx.AutoMigrate(&model.AssetGenerationBatch{}, &model.AssetGenerationBatchItem{})
 		}},
 	}
 }

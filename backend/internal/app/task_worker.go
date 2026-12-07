@@ -36,6 +36,7 @@ func (w *taskWorkerCoordinator) start(ctx context.Context) {
 	s.startProviderCancellationReconciliation(ctx)
 	s.startGenerationDeliveryRecovery(ctx)
 	s.startCanvasWorkflowScheduler(ctx)
+	s.ProjectService().StartAssetGenerationScheduler(ctx)
 	if w.runtime == nil {
 		w.runtime = newAppTaskRuntime(w)
 	}

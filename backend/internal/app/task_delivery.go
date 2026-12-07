@@ -17,7 +17,7 @@ const generationDeliveryRecoveryInterval = taskdelivery.GenerationDeliveryRecove
 
 func (s *Service) DeliverSucceededTask(task model.Task) error {
 	err := s.generationDeliverer().Deliver(task)
-	if _, turnaround := localtask.CharacterTurnaroundAssetID(task.InputJSON); turnaround {
+	if _, turnaround := localtask.AssetVisualTarget(task.InputJSON); turnaround {
 		_, bindErr := s.finalizeCharacterTurnaroundTask(task)
 		err = errors.Join(err, bindErr)
 	}

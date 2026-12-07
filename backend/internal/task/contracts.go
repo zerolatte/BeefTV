@@ -25,6 +25,8 @@ type CreateRequest struct {
 	// AdmissionID is a trusted internal identity. Transports cannot set it
 	// through public JSON; only in-process callers may populate it.
 	AdmissionID string `json:"-"`
+	// AdmissionLease 仅供后台批次受理在同一写事务内验证条目租约。
+	AdmissionLease string `json:"-"`
 	// PrepareOnly builds the admitted row without persisting it. Creation
 	// quoting uses this so a quote cannot become an accepted generation.
 	PrepareOnly bool `json:"-"`
@@ -147,17 +149,22 @@ type Summary struct {
 }
 
 type ClientContext struct {
-	NodeID           string `json:"nodeId,omitempty"`
-	Source           string `json:"source,omitempty"`
-	SceneID          string `json:"sceneId,omitempty"`
-	ConversationID   string `json:"conversationId,omitempty"`
-	MessageID        string `json:"messageId,omitempty"`
-	BatchIndex       int    `json:"batchIndex,omitempty"`
-	BatchCount       int    `json:"batchCount,omitempty"`
-	DomainProjectID  string `json:"domainProjectId,omitempty"`
-	ChapterID        string `json:"chapterId,omitempty"`
-	ChapterOperation string `json:"chapterOperation,omitempty"`
-	ShotID           string `json:"shotId,omitempty"`
-	WorkflowStepID   string `json:"workflowStepId,omitempty"`
-	ArtifactType     string `json:"artifactType,omitempty"`
+	AssetID                string `json:"assetId,omitempty"`
+	SourceAssetVersionID   string `json:"sourceAssetVersionId,omitempty"`
+	AssetOperation         string `json:"assetOperation,omitempty"`
+	AssetGenerationBatchID string `json:"assetGenerationBatchId,omitempty"`
+	AssetGenerationItemID  string `json:"assetGenerationItemId,omitempty"`
+	NodeID                 string `json:"nodeId,omitempty"`
+	Source                 string `json:"source,omitempty"`
+	SceneID                string `json:"sceneId,omitempty"`
+	ConversationID         string `json:"conversationId,omitempty"`
+	MessageID              string `json:"messageId,omitempty"`
+	BatchIndex             int    `json:"batchIndex,omitempty"`
+	BatchCount             int    `json:"batchCount,omitempty"`
+	DomainProjectID        string `json:"domainProjectId,omitempty"`
+	ChapterID              string `json:"chapterId,omitempty"`
+	ChapterOperation       string `json:"chapterOperation,omitempty"`
+	ShotID                 string `json:"shotId,omitempty"`
+	WorkflowStepID         string `json:"workflowStepId,omitempty"`
+	ArtifactType           string `json:"artifactType,omitempty"`
 }

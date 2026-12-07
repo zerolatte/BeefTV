@@ -2,6 +2,7 @@ import { generationErrorMessage } from "@/lib/generation-error";
 import { GENERATION_RESULT_FETCH_STAGE } from "@/lib/generation-delivery-progress";
 import { triggerSoundForCompletedTask } from "@/lib/task-completion-sound";
 import { normalizeTaskOutcome, taskOutcomeCopy, type TaskOutcome } from "@/lib/task-outcome";
+import { splitGenerationProviderConfig } from "./generation-provider-config";
 import { ApiError, http, apiBaseURL, type BackendEnvelope, type HttpRequestConfig } from "@/services/api/request";
 import { consumeTaskTextStream, createTaskTextStreamParser, type TaskTextStreamEvent } from "@/services/api/task-text-stream";
 import { getDiagnosticTraceId, recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
@@ -86,6 +87,10 @@ export type GenerationTask = {
         batchIndex?: number;
         batchCount?: number;
         domainProjectId?: string;
+        assetId?: string;
+        sourceAssetVersionId?: string;
+        assetGenerationBatchId?: string;
+        assetGenerationItemId?: string;
         chapterId?: string;
 		chapterOperation?: "characters" | "storyboard";
 		shotId?: string;
@@ -146,20 +151,14 @@ export async function createGenerationTask(input: CreateTaskInput, config?: Http
     let quote: import("./platform").CreditQuote | undefined;
     const production = input.input?.metadata as Record<string, unknown> | undefined;
     if (production?.productionBatchId && input.projectId && typeof production.unitId === "string") {
-        const provider = { ...(input.input?.config as Record<string, unknown> || {}) };
-        const credentials: Record<string, unknown> = {};
-        for (const key of ["baseUrl", "apiKey", "secretKey", "headers", "credentialRef", "referenceAssetOrigin", "referenceMediaTransport"]) {
-            if (key in provider) credentials[key] = provider[key];
-            delete provider[key];
-        }
+        const { provider, credentials } = splitGenerationProviderConfig(input.input?.config as Record<string, unknown> || {});
         const frozen = await http.post<CreateTaskInput>(`/projects/${encodeURIComponent(input.projectId)}/units/${encodeURIComponent(production.unitId)}/production-command`, { ...input, input: { ...input.input, config: provider } }, config);
         const frozenProvider = frozen.input?.config as Record<string, unknown> || {};
         if (!platformMode && frozenProvider.channelId !== provider.channelId) throw new Error("此批次已固定原模型渠道，请切回该渠道继续提交");
         input = platformMode ? frozen : { ...frozen, input: { ...frozen.input, config: { ...frozenProvider, ...credentials } } };
     }
     if (platformMode) {
-        const provider = { ...(input.input?.config as Record<string, unknown> || {}) };
-        for (const key of ["baseUrl", "apiKey", "secretKey", "headers", "credentialRef", "referenceAssetOrigin", "referenceMediaTransport"]) delete provider[key];
+        const { provider } = splitGenerationProviderConfig(input.input?.config as Record<string, unknown> || {});
         input = { ...input, input: { ...input.input, config: provider, metadata: { ...(input.input?.metadata as Record<string, unknown> || {}), clientOperationId: (input.input?.metadata as Record<string, unknown>)?.clientOperationId || crypto.randomUUID() } } };
         const operationId = String((input.input?.metadata as Record<string, unknown>).clientOperationId);
         const existing = await findGenerationTaskByOperation(operationId, input.projectId || "", config?.signal as AbortSignal | undefined);

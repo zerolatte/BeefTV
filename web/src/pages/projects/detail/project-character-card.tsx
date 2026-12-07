@@ -1,5 +1,5 @@
-import { Button, Dropdown, Popconfirm } from "antd";
-import { Image as ImageIcon, MoveRight, Pencil, Sparkles, Trash2, UserRound, Volume2 } from "lucide-react";
+import { Button, Checkbox, Dropdown, Popconfirm } from "antd";
+import { History, Image as ImageIcon, MoveRight, Pencil, Sparkles, Trash2, UserRound, Volume2 } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
@@ -9,8 +9,11 @@ import { AssetLibraryCard, AssetLibraryCardMedia } from "@/components/assets/ass
 
 import { textValue } from "./shared";
 
-export function ProjectCharacterCard({ asset, folderItems, generating, removing, onOpen, onEdit, onGenerate, onBindImages, onBindVoice, onMove, onRemove }: {
+export function ProjectCharacterCard({ asset, selected = false, onSelect, onVersions, folderItems, generating, removing, onOpen, onEdit, onGenerate, onBindImages, onBindVoice, onMove, onRemove }: {
     asset: ProjectAsset;
+    selected?: boolean;
+    onSelect?: (selected: boolean) => void;
+    onVersions?: () => void;
     folderItems: Array<{ key: string; label: string }>;
     generating: boolean;
     removing: boolean;
@@ -30,7 +33,8 @@ export function ProjectCharacterCard({ asset, folderItems, generating, removing,
     const voiceStatus = character?.voiceStatus === "ready" ? `声音已绑定 · ${character.voice?.profile.name}` : character?.voiceStatus === "unavailable" ? "声音需处理" : "声音未绑定";
     const readinessLabel = character?.visualStatus === "ready" ? character.voiceStatus === "ready" ? "可直接用于生成" : "形象已就绪" : "设定进行中";
     return (
-        <AssetLibraryCard className="project-character-card">
+        <AssetLibraryCard className="project-character-card" selected={selected}>
+            {onSelect ? <div className="project-asset-card-selection"><Checkbox checked={selected} onChange={(event) => onSelect(event.target.checked)} aria-label={`选择资产 ${asset.title}`}>选择资产</Checkbox>{onVersions ? <Button size="small" type="text" icon={<History className="size-3.5" />} onClick={onVersions}>版本</Button> : null}</div> : null}
             <AssetLibraryCardMedia className="relative aspect-[3/2] overflow-hidden bg-foreground/[.045]">
                 <button type="button" className="project-asset-media-button" onClick={onOpen} aria-label={`查看角色卡：${asset.title}`}>
                     {cover ? <CachedResourceImage storageKey={`resource:${cover.resourceId}`} src={resourceFileUrl(cover.resourceId)} alt={asset.title} loading="lazy" decoding="async" className="h-full w-full object-contain p-1" fallback={<div className="grid h-full place-items-center"><span className="grid size-14 place-items-center rounded-lg border border-border/70 bg-background/75 text-foreground/24"><UserRound className="size-7" /></span></div>} /> : <div className="grid h-full place-items-center"><span className="grid size-14 place-items-center rounded-lg border border-border/70 bg-background/75 text-foreground/24"><UserRound className="size-7" /></span></div>}
@@ -41,7 +45,7 @@ export function ProjectCharacterCard({ asset, folderItems, generating, removing,
                 </div>
             </AssetLibraryCardMedia>
             <div className="p-3">
-                <div className="flex items-start justify-between gap-3"><button type="button" className="project-character-title-button" onClick={onOpen}><h3 className="truncate text-sm font-semibold">{asset.title}</h3><p className="mt-0.5 truncate text-[var(--fs-label)] text-foreground/48">{role}</p></button><Button type="text" size="small" className="!h-7 !px-1.5" icon={<Pencil className="size-3.5" />} onClick={onEdit} aria-label={`编辑 ${asset.title}`} /></div>
+                <div className="flex items-start justify-between gap-3"><button type="button" className="project-character-title-button" onClick={onOpen}><h3 className="truncate text-sm font-semibold">{asset.title}</h3><p className="mt-0.5 truncate text-[var(--fs-label)] text-foreground/48">{role}</p></button><Button type="text" size="small" className="h-7 px-1.5" icon={<Pencil className="size-3.5" />} onClick={onEdit} aria-label={`编辑 ${asset.title}`} /></div>
                 <p className="mt-2 line-clamp-2 min-h-9 text-[var(--fs-label)] leading-[18px] text-foreground/55">{appearance}</p>
                 <div className="mt-2 grid gap-1.5">
                     <StatusLine icon={<ImageIcon className="size-3.5" />} ready={character?.visualStatus === "ready"} label={imageStatus} action={character?.visualStatus === "ready" ? "更换" : "初始化"} onClick={character?.visualStatus === "ready" ? onBindImages : onGenerate} />

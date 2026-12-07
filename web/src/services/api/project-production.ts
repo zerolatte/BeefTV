@@ -1,6 +1,7 @@
 import { http } from "./request";
 import type { TimelineProject } from "@/types/timeline";
 import type { GenerationTask } from "./task-center";
+import type { CharacterRepresentation, ProjectAsset } from "./projects";
 
 export type UnitTimeline = { unitId: string; projectId: string; revision: number; timeline: TimelineProject | null; updatedAt: string };
 export type ShotApproval = { shotId: string; type: string; artifactId: string; shotRevisionId: string; revision: number };
@@ -13,7 +14,7 @@ export function reorderProductionShots(projectId: string, unitId: string, shotId
 }
 
 export function listProductionAssetVersions(projectId: string, assetId: string) {
-    return http.get<{ versions: Array<{ id: string; version: number; note?: string }> }>(`/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/versions`);
+    return http.get<{ asset: ProjectAsset; versions: Array<{ id: string; assetId: string; version: number; status: string; definitionJson: string; prompt: string; note?: string; createdAt: string; representations: CharacterRepresentation[]; isPrimary: boolean }> }>(`/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}/versions`);
 }
 
 export function getUnitTimeline(projectId: string, unitId: string) {

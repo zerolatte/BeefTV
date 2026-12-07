@@ -1,19 +1,14 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { keepPreviousData, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
-import { App, Button, Dropdown, Form, Input, Modal, Popconfirm, Tabs, type FormInstance } from "antd";
-import { Box, Check, ChevronDown, Download, FileText, FolderOpen, FolderPlus, Image as ImageIcon, Link2, MoreHorizontal, MoveRight, Music2, Pencil, Plus, RefreshCw, Search, Sparkles, Trash2, Upload, UserRound, Video, VolumeX } from "lucide-react";
+import { ALL_FOLDERS, characterFields, CharacterEditorModal, type CharacterForm, ProjectAssetFolderTree, ProjectAssetFolderCard, MediaAssetCard, ProjectAssetPreviewModal, projectAssetRemoteUrl, projectAssetFileExtension, projectAssetFolderPath, projectAssetFolderLabel, projectAssetFolderParentLabel, characterDefinition, fieldValue, syncPersonalCharacterProjection } from "./project-asset-components";
+import { useEffect, useMemo, useState } from "react";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { App, Button, Form, Input, Modal, Popconfirm } from "antd";
+import { Box, FolderOpen, FolderPlus, History, Link2, Plus, Search, Sparkles, UserRound, VolumeX } from "lucide-react";
 
 import { WorkspaceState } from "@/components/layout/workspace-state";
 import { PaginationBar } from "@/components/layout/workspace-page";
-import { AssetMediaPreview } from "@/components/asset-media-preview";
-import { CachedResourceImage } from "@/components/cached-resource-image";
-import { AssetLibraryCard, AssetLibraryCardMedia } from "@/components/assets/asset-library-card";
 import { AssetLibraryPickerModal, type AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
 import { useExternalAssetSources } from "@/hooks/use-external-asset-sources";
 import { useDebouncedValue } from "@/hooks/use-debounced-value";
-import { CanvasFolderPreview } from "@/components/canvas/canvas-folder-preview";
-import { CANVAS_FOLDER_THEME_OPTIONS, resolveCanvasFolderTheme } from "@/lib/canvas/canvas-folder-theme";
-import { resolveProjectCanvasStyle } from "@/lib/canvas/canvas-style-catalog";
 import { CHARACTER_VOICE_FORMAT_LABEL, CHARACTER_VOICE_UPLOAD_ACCEPT, characterVoiceFormatName, characterVoiceTitleFromFileName, isSupportedCharacterVoiceFile } from "@/lib/character-voice-formats";
 import { ASSET_CATEGORIES, defaultAssetCategoryForKind, normalizeAssetCategory } from "@/lib/asset-category";
 import { ownedResourceIdFromMediaRef, resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
@@ -22,10 +17,8 @@ import {
     bindProjectCharacterVoice,
     confirmProjectAssetCandidate,
     createProjectAssetFolder,
-    createProjectAssetVersion,
     createProjectCharacter,
     deleteProjectAssetFolder,
-    getProjectCharacter,
     linkProjectAsset,
     listProjectAssetCandidates,
     listProjectAssetFolders,
@@ -42,39 +35,37 @@ import {
 } from "@/services/api/projects";
 import { hasRemoteUserDataSyncSession, saveRemoteUserDataNow } from "@/services/local-workspace-sync";
 import { isLocalWorkspaceMode } from "@/services/workspace-mode";
-import { useAssetStore, type Asset, type AssetCategory, type AssetStatus, type EntityAsset, type ImageAsset } from "@/stores/use-asset-store";
-import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
-import { CanvasNodeType, type CanvasFolderStyle, type CanvasFolderTheme, type CanvasNodeData } from "@/types/canvas";
+import { useAssetStore, type AssetCategory, type AssetStatus, type ImageAsset } from "@/stores/use-asset-store";
+import { type CanvasFolderStyle, type CanvasFolderTheme } from "@/types/canvas";
 import { downloadOwnedOrBrowserMedia, reportOwnedMediaSave } from "@/services/desktop-media-save";
 import { mediaFileExtension, sanitizeDownloadFileName } from "@/lib/canvas/canvas-media-download";
 
 import { ProjectCharacterCard } from "./project-character-card";
 import { linkSelectedProjectAssets } from "./project-asset-linking";
-import { generateCharacterTurnaround } from "./project-character-media";
-import { categoryLabels, categoryLabel, mediaLabel, StatusPill, formatTime, textValue, type ProjectDetailViewProps } from "./shared";
+import { categoryLabels, categoryLabel, mediaLabel, type ProjectDetailViewProps } from "./shared";
+
+import type { AssetSelection } from "@/services/api/project-asset-generation";
+import { ProjectAssetCandidates } from "./project-asset-candidates";
+import { ProjectAssetSelectionBar } from "./project-asset-selection-bar";
+import { assetGenerationCategory, assetSelectionCount, emptyAssetSelection, isAssetSelected, setAssetSelectionItems } from "./project-asset-selection";
+import { ProjectAssetGenerationDialogs, useProjectAssetGeneration } from "./project-asset-generation";
+import { ProjectAssetVersionEditor } from "./project-asset-version-editor";
+import "./project-asset-management.css";
 
 const categories = ["all", ...ASSET_CATEGORIES];
-const ALL_FOLDERS = "__all_folders__";
 const pickerCategoryLabels = { all: "全部素材", ...categoryLabels };
-const characterFields = [
-    ["role", "剧情定位与人物关系"], ["aliases", "别名"], ["appearance", "稳定外貌"], ["physique", "身高、体型与体态"],
-    ["clothing", "默认服装造型"], ["personality", "性格与表演基线"], ["props", "固定道具"],
-    ["consistencyPrompt", "跨镜头一致性约束"], ["multiViewPrompt", "三视图补充约束"],
-    ["voiceLanguage", "语言与口音"], ["voiceAge", "声音年龄感"], ["voiceTimbre", "音色气质"],
-] as const;
+export default function ProjectAssetsView(props: ProjectDetailViewProps) {
+    return <ProjectAssetsContent key={props.detail.project.id} {...props} />;
+}
 
-type CharacterForm = { name: string } & Record<(typeof characterFields)[number][0], string>;
-
-export default function ProjectAssetsView({ detail, refreshProject }: ProjectDetailViewProps) {
+function ProjectAssetsContent({ detail, refreshProject }: ProjectDetailViewProps) {
     const { message, modal } = App.useApp();
     const localMode = isLocalWorkspaceMode();
     const personalAssets = useAssetStore((state) => state.assets);
     const addAsset = useAssetStore((state) => state.addAsset);
     const updatePersonalAsset = useAssetStore((state) => state.updateAsset);
-    const effectiveConfig = useEffectiveConfig();
-    const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const [category, setCategory] = useState("all");
-    const [folderId, setFolderId] = useState("");
+    const [folderId, setFolderId] = useState(ALL_FOLDERS);
     const [page, setPage] = useState(1);
     const [pageSize, setPageSize] = useState(40);
     const [candidatePage, setCandidatePage] = useState(1);
@@ -89,6 +80,9 @@ export default function ProjectAssetsView({ detail, refreshProject }: ProjectDet
     const externalAssetSources = useExternalAssetSources(addOpen || Boolean(imageAsset));
     const [voiceAsset, setVoiceAsset] = useState<ProjectAsset | null>(null);
     const [previewAsset, setPreviewAsset] = useState<ProjectAsset | null>(null);
+    const [versionAssetId, setVersionAssetId] = useState("");
+    const [assetSelection, setAssetSelection] = useState<AssetSelection>(emptyAssetSelection);
+    const generation = useProjectAssetGeneration(detail.project);
     const [voiceSample, setVoiceSample] = useState<{ resourceId: string; name: string; url: string } | null>(null);
     const [voicePickerOpen, setVoicePickerOpen] = useState(false);
     const [voiceInstructions, setVoiceInstructions] = useState("");
@@ -107,23 +101,18 @@ export default function ProjectAssetsView({ detail, refreshProject }: ProjectDet
         placeholderData: keepPreviousData,
     });
     const foldersQuery = useQuery({ queryKey: ["project", detail.project.id, "asset-folders"], queryFn: () => listProjectAssetFolders(detail.project.id) });
-    // 左侧分类计数不能依赖跟随当前 tab 的候选查询，否则"角色"的数字会随所在 tab 的待确认数漂移；
-    // 这里独立取"全部待确认"和"角色待确认"两个总数，计数与当前所处分类解耦。
+    // 分类计数统一合并全部候选统计，避免场景和道具漏计。
     const pendingCountQuery = useQuery({
         queryKey: ["project", detail.project.id, "asset-candidates", "pending-count"],
         queryFn: () => listProjectAssetCandidates(detail.project.id, { page: 1, pageSize: 1, status: "pending_confirmation" }),
     });
-    const characterPendingCountQuery = useQuery({
-        queryKey: ["project", detail.project.id, "asset-candidates", "character-pending-count"],
-        queryFn: () => listProjectAssetCandidates(detail.project.id, { page: 1, pageSize: 1, category: "character", status: "pending_confirmation" }),
-    });
     // 章节提取会产出角色、场景和道具三类候选；待确认列表必须跟随当前分类，否则非角色候选永远无法确认。
     const candidateCategory = category === "all" ? undefined : category;
-    const candidateLabel = category === "all" ? "资产" : categoryLabel(category);
     const showPendingCandidates = folderId === ALL_FOLDERS;
     const candidatesQuery = useQuery({
         queryKey: ["project", detail.project.id, "asset-candidates", candidatePage, candidatePageSize, candidateCategory || "all", "pending_confirmation", debouncedKeyword],
         queryFn: () => listProjectAssetCandidates(detail.project.id, { page: candidatePage, pageSize: candidatePageSize, category: candidateCategory, status: "pending_confirmation", query: debouncedKeyword || undefined }),
+        placeholderData: keepPreviousData,
     });
     const assets = assetsQuery.data?.assets || [];
     const assetFolders = foldersQuery.data?.folders || [];
@@ -201,7 +190,7 @@ export default function ProjectAssetsView({ detail, refreshProject }: ProjectDet
         value,
         count: value === "all"
             ? totalAssetCount + (pendingCountQuery.data?.total || 0)
-            : (categoryCountMap[value] || 0) + (value === "character" ? characterPendingCountQuery.data?.total || 0 : 0),
+            : (categoryCountMap[value] || 0) + (pendingCountQuery.data?.categoryCounts?.[value] || 0),
     }));
     const audioPickerItems = useMemo<AssetLibraryPickerItem[]>(() => {
         const localItems = personalAssets.flatMap((asset) => {
@@ -222,13 +211,17 @@ export default function ProjectAssetsView({ detail, refreshProject }: ProjectDet
         ...personalAssets.flatMap((asset) => asset.kind === "audio" ? [[asset.id, resourceIdFromStorageKey(asset.data.storageKey)] as const] : []),
         ...assets.flatMap((asset) => asset.mediaType === "audio" ? [[asset.id, resourceIdFromStorageKey(asset.storageKey)] as const] : []),
     ].filter((entry): entry is readonly [string, string] => Boolean(entry[1]))), [assets, personalAssets]);
-    const generatingAssets = useMutationState({
-        filters: { mutationKey: ["project-character-turnaround", detail.project.id], status: "pending" },
-        select: (mutation) => mutation.state.variables as ProjectAsset | undefined,
-    });
-    const generatingAssetIds = new Set(generatingAssets.map((asset) => asset?.id).filter((id): id is string => Boolean(id)));
+    const generatingAssetIds = generation.generatingAssetIds;
+    const generationPageIds = assets.filter((asset) => assetGenerationCategory(asset.category)).map((asset) => asset.id);
+    const generationSelectionCount = assetSelectionCount(assetSelection, assetsQuery.data?.generatableTotal || 0);
+    useEffect(() => { setAssetSelection(emptyAssetSelection()); setVersionAssetId(""); }, [detail.project.id, category, folderId, debouncedKeyword]);
 
-    const done = (content: string) => { refreshProject(); message.success(content); };
+    const done = (content: string) => {
+        void queryClient.invalidateQueries({ queryKey: ["project", detail.project.id, "assets"] });
+        void queryClient.invalidateQueries({ queryKey: ["project", detail.project.id, "asset-folders"] });
+        refreshProject();
+        message.success(content);
+    };
     const failed = (fallback: string) => (error: unknown) => message.error(error instanceof Error ? error.message : fallback);
     const addMutation = useMutation({
         mutationFn: async ({ ids, selectedItems, nextFolderId }: { ids: string[]; selectedItems?: AssetLibraryPickerItem[]; nextFolderId?: string }) => {
@@ -266,7 +259,6 @@ export default function ProjectAssetsView({ detail, refreshProject }: ProjectDet
         },
         onError: failed("资产引用失败"),
     });
-    const versionMutation = useMutation({ mutationFn: (id: string) => createProjectAssetVersion(detail.project.id, id, {}), onSuccess: () => done("已创建新版本"), onError: failed("版本创建失败") });
     const unlinkMutation = useMutation({ mutationFn: (id: string) => unlinkProjectAsset(detail.project.id, id), onSuccess: () => done("资产已移出项目"), onError: failed("资产移除失败") });
     const categoryMutation = useMutation({ mutationFn: ({ id, next }: { id: string; next: AssetCategory }) => updateProjectAssetCategory(detail.project.id, id, next), onSuccess: ({ asset }) => { updatePersonalAsset(asset.id, { category: asset.category }); done("资产分类已更新"); }, onError: failed("资产分类更新失败") });
     const moveMutation = useMutation({ mutationFn: ({ id, nextFolderId }: { id: string; nextFolderId: string }) => moveProjectAsset(detail.project.id, id, nextFolderId), onSuccess: () => done("资产已移动"), onError: failed("资产移动失败") });
@@ -322,20 +314,6 @@ export default function ProjectAssetsView({ detail, refreshProject }: ProjectDet
         },
         onSuccess: (result) => { syncPersonalCharacterProjection(result.asset); setEditorAsset(null); done(editorAsset === "new" ? "角色卡已创建" : "角色设定已保存并生成新版本"); },
         onError: failed("角色保存失败"),
-    });
-    const generateMutation = useMutation({
-        mutationKey: ["project-character-turnaround", detail.project.id],
-        mutationFn: async (asset: ProjectAsset) => {
-            if (!asset.character) throw new Error("角色版本信息不完整");
-            const model = effectiveConfig.imageModel || effectiveConfig.model;
-            const config = { ...effectiveConfig, model };
-            if (!isAiConfigReady(config, model)) throw new Error("请先在设置中配置可用的图片模型");
-            const projectStyle = resolveProjectCanvasStyle(detail.project.stylePresetId, detail.project.styleProfileJson);
-            await generateCharacterTurnaround({ projectId: detail.project.id, assetId: asset.id, versionId: asset.character.versionId, name: asset.title, definition: asset.character.definition, projectStyle, config });
-            return getProjectCharacter(detail.project.id, asset.id);
-        },
-        onSuccess: (result) => { syncPersonalCharacterProjection(result.asset); done("三视图已生成并绑定到新角色版本"); },
-        onError: failed("三视图生成失败"),
     });
     const bindImagesMutation = useMutation({
         mutationFn: async ({ selectedAssetId, selectedItem }: { selectedAssetId: string; selectedItem?: AssetLibraryPickerItem }) => {
@@ -393,7 +371,7 @@ export default function ProjectAssetsView({ detail, refreshProject }: ProjectDet
     };
     const downloadPreviewAsset = (asset: ProjectAsset) => {
         const personal = personalAssets.find((item) => item.id === asset.id);
-        if (personal && (personal.kind === "image" || personal.kind === "video" || personal.kind === "audio" || personal.kind === "model")) {
+        if (personal && !asset.currentVersion?.representations?.length && (personal.kind === "image" || personal.kind === "video" || personal.kind === "audio" || personal.kind === "model")) {
             const url = personal.kind === "image" ? personal.data.dataUrl : personal.data.url;
             const extension = personal.kind === "model" ? personal.data.fileName.split(".").pop() || "glb" : mediaFileExtension(personal.data.mimeType, url) || "bin";
             void reportOwnedMediaSave(message, downloadOwnedOrBrowserMedia({
@@ -425,7 +403,7 @@ export default function ProjectAssetsView({ detail, refreshProject }: ProjectDet
         message.warning("当前资产没有可下载的媒体文件");
     };
     return (
-        <div>
+        <div className="project-assets-page">
             <header className="flex min-h-[72px] flex-col gap-4 pb-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex min-w-0 items-center gap-3">
                     <div className="min-w-0">
@@ -440,10 +418,11 @@ export default function ProjectAssetsView({ detail, refreshProject }: ProjectDet
                         </div>
                     </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1.5 sm:pl-4">
-                    <Button type="text" className="!h-9 !px-3" icon={<FolderPlus className="size-3.5" />} onClick={() => openFolderEditor()}>新建文件夹</Button>
-                    <Button type="text" className="!h-9 !px-3" icon={<Link2 className="size-3.5" />} onClick={() => setAddOpen(true)}>引用素材</Button>
-                    <Button type="primary" className="!h-9 !px-3.5" icon={<Plus className="size-3.5" />} onClick={() => openCharacterEditor("new")}>新建角色</Button>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5 sm:pl-4">
+                    <Button type="text" icon={<History className="size-3.5" />} onClick={generation.openHistory}>生成记录</Button>
+                    <Button type="text" className="h-9 px-3" icon={<FolderPlus className="size-3.5" />} onClick={() => openFolderEditor()}>新建文件夹</Button>
+                    <Button type="text" className="h-9 px-3" icon={<Link2 className="size-3.5" />} onClick={() => setAddOpen(true)}>引用素材</Button>
+                    <Button type="primary" className="h-9 px-3.5" icon={<Plus className="size-3.5" />} onClick={() => openCharacterEditor("new")}>新建角色</Button>
                 </div>
             </header>
             <div className="project-assets-layout mt-3 grid gap-3">
@@ -467,39 +446,17 @@ export default function ProjectAssetsView({ detail, refreshProject }: ProjectDet
                         </div>
                     </div>
                     {childFolders.length ? <div className="project-asset-folder-grid mb-5">{childFolders.map((folder) => <ProjectAssetFolderCard key={folder.id} folder={folder} folders={assetFolders} assets={assets} folderCounts={folderCountMap} personalAssets={personalAssets} onOpen={() => selectFolder(folder.id)} onRename={() => openFolderEditor(folder)} onMove={(parentId) => moveFolderMutation.mutate({ id: folder.id, parentId })} onStyle={(style) => styleFolderMutation.mutate({ id: folder.id, style })} onTheme={(theme) => themeFolderMutation.mutate({ id: folder.id, theme })} onDelete={() => modal.confirm({ title: `删除文件夹“${folder.name}”？`, content: "仅空文件夹可以删除，素材和子文件夹不会被级联删除。", okText: "删除", okButtonProps: { danger: true }, cancelText: "取消", onOk: () => deleteFolderMutation.mutateAsync(folder.id) })} deleting={(deleteFolderMutation.isPending && deleteFolderMutation.variables === folder.id) || (moveFolderMutation.isPending && moveFolderMutation.variables?.id === folder.id) || (styleFolderMutation.isPending && styleFolderMutation.variables?.id === folder.id) || (themeFolderMutation.isPending && themeFolderMutation.variables?.id === folder.id)} />)}</div> : null}
-                    {showPendingCandidates && pendingCandidates.length ? (
-                        <section className="mb-4" aria-label={`待确认${candidateLabel}`}>
-                            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                                <div className="flex items-center gap-1.5 text-xs font-medium"><Sparkles className="size-3.5 text-foreground/50" />剧情识别出的{candidateLabel}</div>
-                                <span className="text-[var(--fs-tiny)] tabular-nums text-foreground/42">剩余 {candidatesQuery.data?.total || 0} 个待确认</span>
-                            </div>
-                            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                                {pendingCandidates.map((candidate) => {
-                                    const confirming = confirmingCandidateId === candidate.id;
-                                    const isCharacter = candidate.category === "character";
-                                    return (
-                                        <article key={candidate.id} className="flex min-h-28 items-center gap-3 rounded-lg bg-surface-active p-3">
-                                            <span className="grid size-12 shrink-0 place-items-center rounded-md bg-foreground/[.045] text-foreground/25">{isCharacter ? <UserRound className="size-5" /> : <Box className="size-5" />}</span>
-                                            <div className="min-w-0 flex-1">
-                                                <div className="truncate text-xs font-semibold">{candidate.name}</div>
-                                                <div className="mt-1 text-[var(--fs-tiny)] text-foreground/42">待确认{categoryLabel(candidate.category)} · 来自章节分析</div>
-                                                <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1">
-                                                    <Button type="text" size="small" icon={<Check className="size-3.5" />} loading={confirming} disabled={Boolean(confirmingCandidateId) && !confirming} onClick={() => confirmMutation.mutate({ candidateId: candidate.id })}>{isCharacter ? "确认新角色" : "确认新增"}</Button>
-                                                    {isCharacter && characterAssets.length ? <Dropdown trigger={["click"]} menu={{ items: characterAssets.map((asset) => ({ key: asset.id, label: asset.title })), onClick: ({ key }) => confirmMutation.mutate({ candidateId: candidate.id, targetAssetId: key }) }}><Button type="text" size="small" disabled={Boolean(confirmingCandidateId)}>归并到角色<ChevronDown className="size-3" /></Button></Dropdown> : null}
-                                                </div>
-                                            </div>
-                                        </article>
-                                    );
-                                })}
-                            </div>
-                            <PaginationBar current={candidatePage} pageSize={candidatePageSize} total={candidatesQuery.data?.total || 0} itemLabel="项" pageSizeOptions={[candidatePageSize]} onChange={(nextPage) => setCandidatePage(nextPage)} />
-                        </section>
-                    ) : null}
+                    {showPendingCandidates && (pendingCandidates.length || candidatesQuery.isError) ? <ProjectAssetCandidates key={detail.project.id + ":" + folderId + ":" + category + ":" + debouncedKeyword} projectId={detail.project.id} candidates={pendingCandidates} total={candidatesQuery.data?.total || 0} category={candidateCategory} query={debouncedKeyword || undefined} characterAssets={characterAssets} page={candidatePage} pageSize={candidatePageSize} confirmingId={confirmingCandidateId} loading={candidatesQuery.isPlaceholderData} onPageChange={setCandidatePage} onConfirm={(candidateId, targetAssetId) => confirmMutation.mutate({ candidateId, targetAssetId })} onRefresh={refreshProject} /> : null}
+                    {candidatesQuery.isError && showPendingCandidates ? <p role="alert" className="project-asset-error">{candidatesQuery.error.message}</p> : null}
                     <div className="mb-2 flex items-center justify-between text-xs text-foreground/45"><span>{currentFolder?.name || (folderId === ALL_FOLDERS ? (category === "all" ? "全部资产" : categoryLabel(category)) : "根目录内容")}</span><span>{assetsQuery.data?.total || 0} 项已确认</span></div>
-                    {assetsQuery.isLoading ? <WorkspaceState icon="assets" compact title="正在读取资产" description="按当前目录、分类和关键词加载这一页。" /> : visibleAssets.length ? <><div className="project-assets-grid assets-library-grid">{visibleAssets.map((asset) => asset.category === "character" ? <ProjectCharacterCard key={asset.id} asset={asset} folderItems={folderMoveItems} generating={generatingAssetIds.has(asset.id)} removing={(moveMutation.isPending && moveMutation.variables?.id === asset.id) || (unlinkMutation.isPending && unlinkMutation.variables === asset.id)} onOpen={() => setPreviewAsset(asset)} onEdit={() => openCharacterEditor(asset)} onGenerate={() => generateMutation.mutate(asset)} onBindImages={() => openImages(asset)} onBindVoice={() => openVoice(asset)} onMove={(nextFolderId) => moveMutation.mutate({ id: asset.id, nextFolderId })} onRemove={() => unlinkMutation.mutate(asset.id)} /> : <MediaAssetCard key={asset.id} asset={asset} personalAsset={personalAssets.find((item) => item.id === asset.id)} folderItems={folderMoveItems} onOpen={() => setPreviewAsset(asset)} onMove={(nextFolderId) => moveMutation.mutate({ id: asset.id, nextFolderId })} onCategoryChange={(next) => categoryMutation.mutate({ id: asset.id, next })} onVersion={() => versionMutation.mutate(asset.id)} onRemove={() => unlinkMutation.mutate(asset.id)} loading={(moveMutation.isPending && moveMutation.variables?.id === asset.id) || (categoryMutation.isPending && categoryMutation.variables?.id === asset.id) || (versionMutation.isPending && versionMutation.variables === asset.id) || (unlinkMutation.isPending && unlinkMutation.variables === asset.id)} />)}</div><PaginationBar current={page} pageSize={pageSize} total={assetsQuery.data?.total || 0} itemLabel="项" pageSizeOptions={[20, 40, 80]} onChange={(nextPage, nextPageSize) => { setPage(nextPageSize !== pageSize ? 1 : nextPage); setPageSize(nextPageSize); }} /></> : childFolders.length || (showPendingCandidates && pendingCandidates.length) ? null : <WorkspaceState icon="assets" compact title={debouncedKeyword ? "没有找到匹配资产" : "这个文件夹还没有内容"} description={debouncedKeyword ? "换一个关键词，或调整左侧分类与目录筛选。" : "可以新建子文件夹、引用个人素材，或把画布产物归档到这里。"} />}
+                    {generationPageIds.length || generationSelectionCount ? <ProjectAssetSelectionBar label="资产" disabled={assetsQuery.isPlaceholderData} selection={assetSelection} onChange={setAssetSelection} pageIds={generationPageIds} total={assetsQuery.data?.generatableTotal || 0} filter={{ category: category === "all" ? undefined : category, folderId: folderId === ALL_FOLDERS ? undefined : folderId, query: debouncedKeyword || undefined }}><Button icon={<Sparkles className="size-3.5" />} disabled={!generationSelectionCount || assetsQuery.isPlaceholderData} onClick={() => generation.open(assetSelection, generationSelectionCount)}>批量生成（{generationSelectionCount}）</Button></ProjectAssetSelectionBar> : null}
+                    {assetsQuery.isError ? <p role="alert" className="project-asset-error">{assetsQuery.error.message}</p> : null}
+                    {assetsQuery.isLoading ? <WorkspaceState icon="assets" compact title="正在读取资产" description="按当前目录、分类和关键词加载这一页。" /> : visibleAssets.length ? <><div className="project-assets-grid assets-library-grid">{visibleAssets.map((asset) => asset.category === "character" ? <ProjectCharacterCard key={asset.id} asset={asset} folderItems={folderMoveItems} generating={generatingAssetIds.has(asset.id)} removing={(moveMutation.isPending && moveMutation.variables?.id === asset.id) || (unlinkMutation.isPending && unlinkMutation.variables === asset.id)} onOpen={() => setPreviewAsset(asset)} onEdit={() => openCharacterEditor(asset)} onGenerate={() => generation.open({ mode: "ids", ids: [asset.id] }, 1, true)} selected={isAssetSelected(assetSelection, asset.id)} onSelect={assetsQuery.isPlaceholderData ? undefined : (selected) => setAssetSelection((value) => setAssetSelectionItems(value, [asset.id], selected))} onVersions={() => setVersionAssetId(asset.id)} onBindImages={() => openImages(asset)} onBindVoice={() => openVoice(asset)} onMove={(nextFolderId) => moveMutation.mutate({ id: asset.id, nextFolderId })} onRemove={() => unlinkMutation.mutate(asset.id)} /> : <MediaAssetCard key={asset.id} asset={asset} personalAsset={personalAssets.find((item) => item.id === asset.id)} folderItems={folderMoveItems} onOpen={() => assetGenerationCategory(asset.category) ? setVersionAssetId(asset.id) : setPreviewAsset(asset)} onMove={(nextFolderId) => moveMutation.mutate({ id: asset.id, nextFolderId })} onCategoryChange={(next) => categoryMutation.mutate({ id: asset.id, next })} onVersion={() => setVersionAssetId(asset.id)} onGenerate={() => generation.open({ mode: "ids", ids: [asset.id] }, 1, true)} generating={generatingAssetIds.has(asset.id)} selected={isAssetSelected(assetSelection, asset.id)} onSelect={assetGenerationCategory(asset.category) && !assetsQuery.isPlaceholderData ? (selected) => setAssetSelection((value) => setAssetSelectionItems(value, [asset.id], selected)) : undefined} onRemove={() => unlinkMutation.mutate(asset.id)} loading={(moveMutation.isPending && moveMutation.variables?.id === asset.id) || (categoryMutation.isPending && categoryMutation.variables?.id === asset.id) || (unlinkMutation.isPending && unlinkMutation.variables === asset.id)} />)}</div><PaginationBar current={page} pageSize={pageSize} total={assetsQuery.data?.total || 0} itemLabel="项" pageSizeOptions={[20, 40, 80]} onChange={(nextPage, nextPageSize) => { setPage(nextPageSize !== pageSize ? 1 : nextPage); setPageSize(nextPageSize); }} /></> : childFolders.length || (showPendingCandidates && pendingCandidates.length) ? null : <WorkspaceState icon="assets" compact title={debouncedKeyword ? "没有找到匹配资产" : "这个文件夹还没有内容"} description={debouncedKeyword ? "换一个关键词，或调整左侧分类与目录筛选。" : "可以新建子文件夹、引用个人素材，或把画布产物归档到这里。"} />}
                 </div>
             </div>
 
+            <ProjectAssetGenerationDialogs project={detail.project} controller={generation} onOpenAsset={setVersionAssetId} />
+            {versionAssetId ? <ProjectAssetVersionEditor key={detail.project.id + ":" + versionAssetId} projectId={detail.project.id} assetId={versionAssetId} asset={assets.find((asset) => asset.id === versionAssetId)} onClose={() => setVersionAssetId("")} onGenerate={(id) => generation.open({ mode: "ids", ids: [id] }, 1, true)} /> : null}
             <AssetLibraryPickerModal
                 open={addOpen}
                 remoteLibrary
@@ -518,7 +475,7 @@ export default function ProjectAssetsView({ detail, refreshProject }: ProjectDet
                     await addMutation.mutateAsync({ ids, selectedItems, nextFolderId: folderId === ALL_FOLDERS ? undefined : folderId });
                 }}
             />
-            <ProjectAssetPreviewModal asset={previewAsset} personalAsset={previewAsset ? personalAssets.find((item) => item.id === previewAsset.id) : undefined} onClose={() => setPreviewAsset(null)} onDownload={() => previewAsset && downloadPreviewAsset(previewAsset)} onReplaceImage={() => { if (!previewAsset || previewAsset.category !== "character") return; setPreviewAsset(null); openImages(previewAsset); }} />
+            <ProjectAssetPreviewModal asset={previewAsset ? assets.find((item) => item.id === previewAsset.id) || previewAsset : null} personalAsset={previewAsset ? personalAssets.find((item) => item.id === previewAsset.id) : undefined} onClose={() => setPreviewAsset(null)} onDownload={() => previewAsset && downloadPreviewAsset(previewAsset)} onReplaceImage={() => { if (!previewAsset || previewAsset.category !== "character") return; setPreviewAsset(null); openImages(previewAsset); }} />
             <CharacterEditorModal open={Boolean(editorAsset)} editing={editorAsset !== "new"} form={form} loading={saveCharacter.isPending} onClose={() => setEditorAsset(null)} onSave={() => form.validateFields().then((values) => saveCharacter.mutate(values))} />
             <Modal className="workspace-modal workspace-modal-compact" title={folderEditor?.folder ? "重命名文件夹" : "新建文件夹"} open={Boolean(folderEditor)} okText={folderEditor?.folder ? "保存" : "创建"} cancelText="取消" okButtonProps={{ loading: createFolderMutation.isPending || renameFolderMutation.isPending }} onCancel={() => { setFolderEditor(null); setFolderName(""); }} onOk={saveFolder}>
                 <div className="grid gap-2"><span className="text-[var(--fs-label)] text-foreground/48">位置：{folderEditor ? projectAssetFolderParentLabel(assetFolders, folderEditor.parentId) : ""}</span><Input autoFocus maxLength={60} value={folderName} placeholder="输入文件夹名称" onChange={(event) => setFolderName(event.target.value)} onPressEnter={saveFolder} /></div>
@@ -592,205 +549,3 @@ export default function ProjectAssetsView({ detail, refreshProject }: ProjectDet
         </div>
     );
 }
-
-function ProjectAssetFolderTree({ folders, folderCounts, selectedId, onSelect }: { folders: ProjectAssetFolder[]; folderCounts: Record<string, number>; selectedId: string; onSelect: (folderId: string) => void }) {
-    const renderLevel = (parentId: string, depth: number, visited: ReadonlySet<string>): ReactNode => depth >= 8 ? null : folders
-        .filter((folder) => (folder.parentId || "") === parentId)
-        .map((folder) => {
-            if (visited.has(folder.id)) return null;
-            const count = folderCounts[folder.id] || 0;
-            const nextVisited = new Set(visited).add(folder.id);
-            return <div key={folder.id}><button type="button" onClick={() => onSelect(folder.id)} className={`flex h-9 w-full items-center gap-1.5 rounded-md pr-2 text-left text-[var(--fs-label)] ${selectedId === folder.id ? "bg-surface-active font-medium" : "text-foreground/52 hover:bg-surface-hover"}`} style={{ paddingLeft: `calc(var(--space-2) + ${depth} * var(--space-3))` }}><FolderOpen className="size-3.5 shrink-0" /><span className="min-w-0 flex-1 truncate">{folder.name}</span><span className="text-[var(--fs-micro)] tabular-nums text-foreground/36">{count}</span></button>{renderLevel(folder.id, depth + 1, nextVisited)}</div>;
-        });
-    return <div>{renderLevel("", 0, new Set())}</div>;
-}
-
-function ProjectAssetFolderCard({ folder, folders, assets, folderCounts, personalAssets, onOpen, onRename, onMove, onStyle, onTheme, onDelete, deleting }: { folder: ProjectAssetFolder; folders: ProjectAssetFolder[]; assets: ProjectAsset[]; folderCounts: Record<string, number>; personalAssets: Asset[]; onOpen: () => void; onRename: () => void; onMove: (parentId: string) => void; onStyle: (style: CanvasFolderStyle) => void; onTheme: (theme: CanvasFolderTheme) => void; onDelete: () => void; deleting: boolean }) {
-    const directAssets = assets.filter((asset) => (asset.folderId || "") === folder.id);
-    const totalCount = projectAssetFolderDescendantAssetCount(folders, folderCounts, folder.id);
-    const directCount = folderCounts[folder.id] || 0;
-    const childFolderCount = folders.filter((item) => item.parentId === folder.id).length;
-    const moveItems = projectAssetFolderMoveItems(folders, folder);
-    const data: CanvasNodeData = {
-        id: folder.id,
-        type: CanvasNodeType.Frame,
-        title: folder.name,
-        position: { x: 0, y: 0 },
-        width: 360,
-        height: 280,
-        metadata: {
-            frame: { collapsed: true, expandedWidth: 760, expandedHeight: 520 },
-            folder: { style: projectAssetFolderStyle(folder.style), theme: resolveCanvasFolderTheme(folder.theme), createdAt: folder.createdAt },
-        },
-    };
-    const childNodes = directAssets.slice(0, 3).map((asset, index) => projectAssetCanvasPreviewNode(asset, personalAssets.find((item) => item.id === asset.id), index));
-    return <article className="project-asset-folder-card" aria-label={`${folder.name} 文件夹，共 ${totalCount} 项`}>
-        <button type="button" className="project-asset-folder-open" aria-label={`打开文件夹 ${folder.name}`} onClick={onOpen} />
-        <div className="project-asset-folder-visual"><CanvasFolderPreview data={data} childNodes={childNodes} active={false} isDropTarget={false} readOnly onToggleCollapsed={onOpen} onTitleChange={() => undefined} onStyleChange={() => undefined} onThemeChange={() => undefined} /></div>
-        <div className="project-asset-folder-card-footer"><span>{directCount} 项内容{childFolderCount ? ` · ${childFolderCount} 个子文件夹` : ""}</span><Dropdown trigger={["click"]} menu={{ selectedKeys: [`style:${folder.style}`, `theme:${resolveCanvasFolderTheme(folder.theme)}`], items: [{ key: "rename", label: "重命名", icon: <Pencil className="size-3.5" /> }, { key: "move", label: "移动到", icon: <MoveRight className="size-3.5" />, children: moveItems }, { key: "style", label: "切换样式", children: [{ key: "style:glass", label: "流光玻璃" }, { key: "style:stacked", label: "内容陈列" }, { key: "style:midnight", label: "午夜封面" }, { key: "style:paper", label: "纸感收藏" }, { key: "style:cinema", label: "电影胶片" }, { key: "style:compact", label: "紧凑资料" }] }, { key: "theme", label: "切换主题", children: CANVAS_FOLDER_THEME_OPTIONS.map((item) => ({ key: `theme:${item.key}`, label: item.label })) }, { key: "delete", label: "删除空文件夹", icon: <Trash2 className="size-3.5" />, danger: true }], onClick: ({ key, domEvent }) => { domEvent.stopPropagation(); if (key === "rename") onRename(); else if (key.startsWith("move:")) onMove(key === "move:root" ? "" : key.slice(5)); else if (key.startsWith("style:")) onStyle(key.slice(6) as CanvasFolderStyle); else if (key.startsWith("theme:")) onTheme(key.slice(6) as CanvasFolderTheme); else if (key === "delete") onDelete(); } }}><button type="button" className="project-asset-folder-menu" disabled={deleting} aria-label={`${folder.name} 文件夹操作`} onClick={(event) => event.stopPropagation()}><MoreHorizontal className="size-4" /></button></Dropdown></div>
-    </article>;
-}
-
-function projectAssetCanvasPreviewNode(asset: ProjectAsset, personalAsset: Asset | undefined, index: number): CanvasNodeData {
-    const type = asset.mediaType === "image" || asset.category === "character" ? CanvasNodeType.Image : asset.mediaType === "video" ? CanvasNodeType.Video : asset.mediaType === "audio" ? CanvasNodeType.Audio : CanvasNodeType.Text;
-    const characterCover = asset.character?.representations.find((item) => item.role === "turnaround_sheet") || asset.character?.representations.find((item) => item.role === "primary") || asset.character?.representations[0];
-    const content = characterCover
-        ? resourceFileUrl(characterCover.resourceId)
-        : personalAsset?.kind === "image"
-            ? personalAsset.data.dataUrl || personalAsset.coverUrl
-            : personalAsset?.kind === "video" || personalAsset?.kind === "audio"
-                ? personalAsset.data.url
-                    : personalAsset?.kind === "text"
-                        ? personalAsset.data.content
-                    : projectAssetRemoteUrl(asset) || asset.previewText || "";
-    return { id: asset.id, type, title: asset.title, position: { x: index * 24, y: index * 18 }, width: 240, height: 160, metadata: { content, assetId: asset.id } };
-}
-
-function projectAssetFolderStyle(style?: string): CanvasFolderStyle {
-    return style === "glass" || style === "stacked" || style === "midnight" || style === "paper" || style === "cinema" || style === "compact" ? style : "glass";
-}
-
-function projectAssetRemoteUrl(asset: ProjectAsset) {
-    const resourceId = resourceIdFromStorageKey(asset.storageKey);
-    return resourceId ? resourceFileUrl(resourceId) : "";
-}
-
-function projectAssetFileExtension(mediaType: string) {
-    if (mediaType === "image") return "png";
-    if (mediaType === "video") return "mp4";
-    if (mediaType === "audio") return "mp3";
-    if (mediaType === "model") return "glb";
-    return "txt";
-}
-
-function projectAssetFolderPath(folders: ProjectAssetFolder[], folderId: string) {
-    if (!folderId || folderId === ALL_FOLDERS) return [];
-    const byId = new Map(folders.map((folder) => [folder.id, folder]));
-    const result: ProjectAssetFolder[] = [];
-    const seen = new Set<string>();
-    let current = byId.get(folderId);
-    while (current && !seen.has(current.id)) {
-        seen.add(current.id);
-        result.unshift(current);
-        current = current.parentId ? byId.get(current.parentId) : undefined;
-    }
-    return result;
-}
-
-function projectAssetFolderLabel(folders: ProjectAssetFolder[], folder: ProjectAssetFolder) {
-    return projectAssetFolderPath(folders, folder.id).map((item) => item.name).join(" / ");
-}
-
-function projectAssetFolderParentLabel(folders: ProjectAssetFolder[], parentId: string) {
-    const path = parentId ? projectAssetFolderPath(folders, parentId).map((item) => item.name) : [];
-    return ["素材库", ...path].join(" / ");
-}
-
-function projectAssetFolderMoveItems(folders: ProjectAssetFolder[], movingFolder: ProjectAssetFolder) {
-    const blocked = new Set([movingFolder.id]);
-    let changed = true;
-    while (changed) {
-        changed = false;
-        for (const folder of folders) {
-            if (!folder.parentId || blocked.has(folder.id) || !blocked.has(folder.parentId)) continue;
-            blocked.add(folder.id);
-            changed = true;
-        }
-    }
-    return [
-        { key: "move:root", label: "素材库 / 根目录", disabled: !movingFolder.parentId },
-        ...folders.filter((folder) => !blocked.has(folder.id)).map((folder) => ({ key: `move:${folder.id}`, label: projectAssetFolderLabel(folders, folder), disabled: movingFolder.parentId === folder.id })),
-    ];
-}
-
-function projectAssetFolderDescendantAssetCount(folders: ProjectAssetFolder[], folderCounts: Record<string, number>, folderId: string) {
-    const descendantIds = new Set([folderId]);
-    let added = true;
-    while (added) {
-        added = false;
-        for (const folder of folders) {
-            if (!folder.parentId || descendantIds.has(folder.id) || !descendantIds.has(folder.parentId)) continue;
-            descendantIds.add(folder.id);
-            added = true;
-        }
-    }
-    return Array.from(descendantIds).reduce((total, id) => total + (folderCounts[id] || 0), 0);
-}
-
-function CharacterEditorModal({ open, editing, form, loading, onClose, onSave }: { open: boolean; editing: boolean; form: FormInstance<CharacterForm>; loading: boolean; onClose: () => void; onSave: () => void }) {
-    const field = (key: CharacterFormKey) => characterFields.find(([name]) => name === key)!;
-    const textArea = (key: CharacterFormKey, rows = 3) => <Form.Item name={key} label={field(key)[1]}><Input.TextArea rows={rows} placeholder={key === "appearance" ? "先描述用户能看到的稳定特征…" : undefined} /></Form.Item>;
-    const input = (key: CharacterFormKey) => <Form.Item name={key} label={field(key)[1]}><Input /></Form.Item>;
-    return <Modal className="workspace-modal workspace-modal-wide library-modal" title={null} open={open} forceRender okText={editing ? "保存角色设定" : "创建角色卡"} cancelText="取消" okButtonProps={{ loading }} onCancel={onClose} onOk={onSave} styles={{ body: { paddingTop: 0 } }}>
-        <div className="mb-1 pb-4"><div className="text-[var(--fs-label)] font-medium text-foreground/52">角色设定</div><h2 className="mt-1 text-xl font-semibold">{editing ? "调整角色设定" : "建立一张角色卡"}</h2></div>
-        <Form form={form} layout="vertical" requiredMark={false} className="pt-2"><Form.Item name="name" label="角色名称" rules={[{ required: true, message: "请输入角色名称" }]}><Input size="large" placeholder="例如：林默" /></Form.Item><Tabs items={[{ key: "identity", label: "身份与外观", forceRender: true, children: <div className="grid gap-x-5 sm:grid-cols-2">{input("role")}{input("aliases")}{textArea("appearance", 4)}{input("physique")}{input("clothing")}{input("props")}{textArea("consistencyPrompt", 4)}{textArea("multiViewPrompt", 3)}</div> }, { key: "performance", label: "表演与声音", forceRender: true, children: <div className="grid gap-x-5 sm:grid-cols-2">{textArea("personality", 4)}{input("voiceLanguage")}{input("voiceAge")}{input("voiceTimbre")}</div> }]} /></Form>
-    </Modal>;
-}
-
-type CharacterFormKey = (typeof characterFields)[number][0];
-
-function MediaAssetCard({ asset, personalAsset, folderItems, onOpen, onMove, onCategoryChange, onVersion, onRemove, loading }: { asset: ProjectAsset; personalAsset?: Asset; folderItems: Array<{ key: string; label: string }>; onOpen: () => void; onMove: (folderId: string) => void; onCategoryChange: (category: AssetCategory) => void; onVersion: () => void; onRemove: () => void; loading: boolean }) {
-    return <AssetLibraryCard className="project-asset-library-card"><AssetLibraryCardMedia className="relative aspect-[4/3] overflow-hidden bg-foreground/[.05]"><button type="button" className="project-asset-media-button" onClick={onOpen} aria-label={`查看资产：${asset.title}`}><ProjectAssetMedia asset={asset} personalAsset={personalAsset} /><div className="absolute inset-x-2 top-2 flex items-center justify-between"><StatusPill status={asset.status} /><span className="rounded bg-black/50 px-1.5 py-0.5 text-[var(--fs-micro)] text-white">{mediaLabel(asset.mediaType)}</span></div></button></AssetLibraryCardMedia><div className="p-2.5"><button type="button" className="project-asset-title-button" onClick={onOpen}><span className="min-w-0 truncate text-xs font-medium">{asset.title}</span><span className="shrink-0 text-[var(--fs-micro)] text-foreground/38">{formatTime(asset.updatedAt)}</span></button><div className="mt-1 flex items-center gap-1.5 text-[var(--fs-tiny)] text-foreground/42"><Dropdown trigger={["click"]} menu={{ selectedKeys: [asset.category], items: Object.entries(categoryLabels).filter(([value]) => value !== "character").map(([value, label]) => ({ key: value, label })), onClick: ({ key }) => onCategoryChange(normalizeAssetCategory(key)) }}><button type="button" disabled={loading} className="inline-flex h-6 items-center gap-1 rounded px-1.5 text-[var(--fs-tiny)] text-foreground/50 hover:bg-surface-hover"><span>{categoryLabel(asset.category)}</span><ChevronDown className="size-3" /></button></Dropdown><span>·</span><span>v{Math.max(1, asset.versionCount)}</span><Link2 className="ml-auto size-3.5 shrink-0 text-foreground/42" /></div><div className="mt-2 flex items-center justify-between gap-2 pt-1"><span className="text-[var(--fs-micro)] text-foreground/38">{mediaLabel(asset.mediaType)}</span><div className="flex items-center"><Dropdown trigger={["click"]} menu={{ selectedKeys: [asset.folderId || ""], items: folderItems, onClick: ({ key }) => onMove(key) }}><Button type="text" size="small" icon={<MoveRight className="size-3.5" />} loading={loading} aria-label={`移动 ${asset.title}`} /></Dropdown><Button type="text" size="small" icon={<RefreshCw className="size-3.5" />} loading={loading} onClick={onVersion} aria-label={`为 ${asset.title} 创建版本`} /><Popconfirm title="移出项目资产？" okText="移出" cancelText="取消" onConfirm={onRemove}><Button type="text" danger size="small" icon={<Trash2 className="size-3.5" />} loading={loading} aria-label={`移出 ${asset.title}`} /></Popconfirm></div></div></div></AssetLibraryCard>;
-}
-
-function ProjectAssetMedia({ asset, personalAsset }: { asset: ProjectAsset; personalAsset?: Asset }) {
-    if (personalAsset) return <AssetMediaPreview asset={personalAsset} alt={asset.title} className="h-full w-full bg-black object-cover" fallback={<div className="grid h-full place-items-center text-foreground/25"><MediaIcon kind={asset.mediaType} /></div>} />;
-    const remoteUrl = projectAssetRemoteUrl(asset);
-    if (asset.mediaType === "image" && remoteUrl) return <img src={remoteUrl} alt={asset.title} className="h-full w-full bg-black object-cover" />;
-    if (asset.mediaType === "video" && remoteUrl) return <video src={remoteUrl} muted preload="metadata" className="h-full w-full bg-black object-cover" />;
-    if (asset.mediaType === "text" && asset.previewText) return <p className="line-clamp-6 h-full overflow-hidden p-4 text-left text-xs leading-5 text-foreground/62">{asset.previewText}</p>;
-    return <div className="grid h-full place-items-center text-foreground/25"><MediaIcon kind={asset.mediaType} /></div>;
-}
-
-function ProjectAssetPreviewModal({ asset, personalAsset, onClose, onDownload, onReplaceImage }: { asset: ProjectAsset | null; personalAsset?: Asset; onClose: () => void; onDownload: () => void; onReplaceImage: () => void }) {
-    const characterCover = asset?.character?.representations.find((item) => item.role === "turnaround_sheet") || asset?.character?.representations.find((item) => item.role === "primary") || asset?.character?.representations[0];
-    const remoteUrl = asset ? projectAssetRemoteUrl(asset) : "";
-    const canDownload = Boolean(personalAsset && ["image", "video", "audio", "model"].includes(personalAsset.kind)) || Boolean(characterCover) || Boolean(remoteUrl);
-    const previewKind = personalAsset?.kind || asset?.mediaType;
-    const previewClass = asset?.category === "character" ? "is-character" : previewKind === "video" ? "is-video" : previewKind === "audio" ? "is-audio" : previewKind === "text" ? "is-text" : "is-image";
-    return (
-        <Modal className="workspace-modal workspace-modal-wide library-modal project-asset-preview-modal" title={asset?.category === "character" ? "角色卡预览" : "资产预览"} open={Boolean(asset)} onCancel={onClose} footer={<div className="flex justify-end gap-2"><Button onClick={onClose}>关闭</Button>{asset?.category === "character" ? <Button onClick={onReplaceImage}>替换图片</Button> : null}{canDownload ? <Button type="primary" icon={<Download className="size-3.5" />} onClick={onDownload}>下载</Button> : null}</div>}>
-            {asset ? <div className="project-asset-preview-layout">
-                <div className={`project-asset-preview-stage ${previewClass}`}>
-                    {asset.category === "character" ? characterCover ? <CachedResourceImage storageKey={`resource:${characterCover.resourceId}`} src={resourceFileUrl(characterCover.resourceId)} alt={asset.title} className="project-asset-preview-media" fallback={<div className="grid min-h-48 place-items-center text-foreground/35"><UserRound className="size-12" /></div>} /> : <div className="grid min-h-48 place-items-center text-foreground/35"><UserRound className="size-12" /></div> : personalAsset?.kind === "video" ? <video src={personalAsset.data.url} controls className="project-asset-preview-media" /> : personalAsset?.kind === "audio" ? <audio src={personalAsset.data.url} controls className="project-asset-preview-audio" /> : personalAsset?.kind === "image" ? <AssetMediaPreview asset={personalAsset} alt={asset.title} className="project-asset-preview-media" /> : personalAsset?.kind === "text" ? <p className="project-asset-preview-text">{personalAsset.data.content}</p> : asset.mediaType === "video" && remoteUrl ? <video src={remoteUrl} controls className="project-asset-preview-media" /> : asset.mediaType === "audio" && remoteUrl ? <audio src={remoteUrl} controls className="project-asset-preview-audio" /> : asset.mediaType === "image" && remoteUrl ? <img src={remoteUrl} alt={asset.title} className="project-asset-preview-media" /> : asset.mediaType === "text" && asset.previewText ? <p className="project-asset-preview-text">{asset.previewText}</p> : <div className="grid min-h-48 place-items-center text-foreground/35"><MediaIcon kind={asset.mediaType} /></div>}
-                </div>
-                <aside className="project-asset-preview-details">
-                    <div className="project-asset-preview-eyebrow">{asset.category === "character" ? "角色卡" : mediaLabel(asset.mediaType)}</div>
-                    <h3 className="project-asset-preview-title">{asset.title}</h3>
-                    <p className="project-asset-preview-meta">更新于 {formatTime(asset.updatedAt)}</p>
-                    {asset.character ? <div className="project-asset-preview-sections"><section><span>剧情定位</span><p>{textValue(asset.character.definition.role) || "未填写"}</p></section><section><span>外观设定</span><p>{textValue(asset.character.definition.appearance) || textValue(asset.character.definition.consistencyPrompt) || "未填写"}</p></section><div className="project-asset-preview-status">形象：{asset.character.visualStatus === "ready" ? "已绑定" : "待完善"} · 声音：{asset.character.voiceStatus === "ready" ? "已绑定" : "未绑定"}</div></div> : <div className="project-asset-preview-facts"><span>版本 <strong>v{Math.max(1, asset.versionCount)}</strong></span><span>{asset.usages.length} 处引用</span></div>}
-                </aside>
-            </div> : null}
-        </Modal>
-    );
-}
-
-function characterDefinition(values: CharacterForm) {
-    const definition: Record<string, unknown> = Object.fromEntries(characterFields.map(([key]) => [key, values[key]?.trim() || (key === "aliases" ? [] : "")]));
-    definition.aliases = values.aliases?.split(/[，,]/).map((item) => item.trim()).filter(Boolean) || [];
-    return definition;
-}
-
-function fieldValue(value: unknown) { return Array.isArray(value) ? value.join("，") : typeof value === "string" ? value : ""; }
-function syncPersonalCharacterProjection(asset: ProjectAsset) {
-    if (!asset.character) return;
-    const current = useAssetStore.getState().assets;
-    const existing = current.find((item) => item.id === asset.id);
-    const cover = asset.character.representations.find((item) => item.role === "turnaround_sheet") || asset.character.representations.find((item) => item.role === "primary") || asset.character.representations.find((item) => item.role === "front");
-    const projected: EntityAsset = {
-        id: asset.id,
-        kind: "entity",
-        title: asset.title,
-        coverUrl: cover ? resourceFileUrl(cover.resourceId) : existing?.coverUrl || "",
-        tags: existing?.tags || [],
-        category: "character",
-        status: asset.status as AssetStatus,
-        primaryVersionId: asset.primaryVersionId,
-        source: existing?.source || "project-character",
-        createdAt: existing?.createdAt || asset.updatedAt,
-        updatedAt: asset.updatedAt,
-        data: { definition: asset.character.definition },
-    };
-    useAssetStore.getState().replaceAssets([projected, ...current.filter((item) => item.id !== asset.id)]);
-}
-function MediaIcon({ kind }: { kind: string }) { if (kind === "image") return <ImageIcon className="size-10" />; if (kind === "video") return <Video className="size-10" />; if (kind === "audio") return <Music2 className="size-10" />; if (kind === "model") return <Box className="size-10" />; return <FileText className="size-10" />; }

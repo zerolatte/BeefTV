@@ -185,6 +185,11 @@ func (l *Library) prepareOwnedAssetWrite(userID string, item model.Asset) (exist
 		return 0, false, existingErr
 	}
 	creating = isNotFound(existingErr)
+	if existing != nil && existing.Category != item.Category && l.refreshGenerationReferences != nil {
+		if err := l.refreshGenerationReferences(userID, item.ID); err != nil {
+			return 0, false, err
+		}
+	}
 	if existing != nil && existing.PayloadJSON != item.PayloadJSON {
 		if err := l.GuardCanvasReferences(userID, item); err != nil {
 			return 0, false, err

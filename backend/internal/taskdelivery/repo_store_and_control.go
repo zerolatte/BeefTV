@@ -194,6 +194,9 @@ func AttachTaskDelivery(
 	task.Outputs = ModelTaskOutputs(proj.Outputs)
 	task.ResultState = proj.ResultState
 	task.Stage = proj.Stage
+	if proj.Failure != nil {
+		task.Error, task.ErrorCode = proj.Failure.Error, proj.Failure.ErrorCode
+	}
 	task.Delivery = deliveryProgress
 }
 
@@ -231,6 +234,9 @@ func AttachTaskSummaryDeliveries(
 		summaries[index].Outputs = proj.Outputs
 		summaries[index].ResultState = proj.ResultState
 		summaries[index].Stage = proj.Stage
+		if proj.Failure != nil {
+			summaries[index].Error, summaries[index].ErrorCode = proj.Failure.Error, proj.Failure.ErrorCode
+		}
 		if deliveryForTask != nil {
 			summaries[index].Delivery = deliveryForTask(task.ID)
 		}

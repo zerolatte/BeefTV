@@ -84,10 +84,6 @@ func definiteVODImageParameterFailure(err error) bool {
 	return body.Error.Code == "vod_image_invalid_params" || body.Error.Code == "vod_image_invalid_media"
 }
 
-func DefiniteImageInputRejection(err error) bool {
-	return definiteImageInputRejection(err)
-}
-
 func definiteImageInputRejection(err error) bool {
 	var unknown SubmissionUnknownError
 	var pending StatePendingError
@@ -130,7 +126,7 @@ func imageRejectionHasJob(body map[string]any, depth int) bool {
 	if depth > 8 {
 		return true
 	}
-	for _, key := range []string{"id", "task_id", "taskId"} {
+	for _, key := range []string{"id", "task_id", "taskId", "job_id", "jobId"} {
 		if value := body[key]; value != nil && value != "" {
 			return true
 		}
@@ -377,7 +373,7 @@ func FinishTaskRouteAttempt(
 	info := RouteFailureInfo(taskErr)
 	if task != nil && task.Type == "canvas_image" {
 		image = modelcatalog.ImageSubmissionViewFromRepo(repo, attempt, task)
-		info.ExplicitRejection = info.ExplicitRejection || definiteImageInputRejection(taskErr)
+		info.ExplicitRejection = info.ExplicitRejection || DefiniteImageRejection(taskErr)
 	}
 	modelcatalog.FinishRouteAttempt(store, attempt, task, taskErr, failureMessage, info, image, time.Now)
 }

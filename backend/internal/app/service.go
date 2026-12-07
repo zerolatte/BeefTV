@@ -240,6 +240,9 @@ func (s *Service) runWorkerLoop(fn func(context.Context)) bool {
 	return s.backgroundWorkers().GoLoop(fn)
 }
 
+// RunDomainWorkerLoop 将领域周期任务纳入同一启动、停止与排空生命周期。
+func (s *Service) RunDomainWorkerLoop(fn func(context.Context)) bool { return s.runWorkerLoop(fn) }
+
 func (s *Service) runWorkerTask(fn func()) bool {
 	return s.backgroundWorkers().GoTask(fn)
 }

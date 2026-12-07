@@ -9,6 +9,7 @@ import (
 )
 
 func registerProjectProductionRoutes(r *gin.RouterGroup, owners workspaceOwners, projects *localproject.Service, reads projectReads) {
+	registerProjectAssetVersionRoutes(r, owners, projects)
 	r.GET("/projects/:id/assets/:assetId/versions", func(c *gin.Context) {
 		user, err := currentUser(c, owners)
 		if err != nil {
@@ -17,10 +18,15 @@ func registerProjectProductionRoutes(r *gin.RouterGroup, owners workspaceOwners,
 		}
 		versions, err := projects.ProductionAssetVersions(user.ID, c.Param("id"), c.Param("assetId"))
 		if err != nil {
-			failService(c, err)
+			failProjectAssetAction(c, err)
 			return
 		}
-		ok(c, gin.H{"versions": versions})
+		asset, err := projects.ProjectAssetDetail(user.ID, c.Param("id"), c.Param("assetId"))
+		if err != nil {
+			failProjectAssetAction(c, err)
+			return
+		}
+		ok(c, gin.H{"versions": versions, "asset": asset})
 	})
 	r.POST("/projects/:id/units/:unitId/duplicate", func(c *gin.Context) {
 		user, err := currentUser(c, owners)

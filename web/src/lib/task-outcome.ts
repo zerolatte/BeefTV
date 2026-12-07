@@ -434,6 +434,9 @@ export function taskOutcomeCopy(outcome?: TaskOutcome | null, nowMs = Date.now()
             };
         }
         case "retrievable": {
+            if (outcome.reason === "asset_binding_pending") {
+                return { badge: "资产版本待保存", reason: "资产图片已生成，正在登记新版本", action: "可继续取回原任务，不会重新生成", message: "资产图片已生成，正在登记新版本。可继续取回原任务，不会重新生成。" };
+            }
             if (outcome.reason === "character_binding_pending") {
                 return { badge: "角色绑定待完成", reason: "三视图已保存，正在绑定到角色版本", action: "可继续取回原任务，不会重新生成", message: "三视图已保存，角色版本绑定尚未完成。可继续取回原任务，不会重新生成。" };
             }

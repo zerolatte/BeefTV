@@ -92,6 +92,7 @@ func openPlatform(cfg Config) (result *Runtime, openErr error) {
 	billing := credits.New(repo, auth, tasks, svc.RuntimePolicy)
 	billing.ConfigureCatalogProtocols(func() map[string][]string { return platformadmin.ProtocolIDs(svc.PluginDomain()) })
 	tasks.ConfigureAdmission(billing)
+	configurePlatformAssetGeneration(svc, billing, tasks)
 	router := gin.New()
 	_ = router.SetTrustedProxies(nil)
 	router.Use(gin.Recovery(), handler.RequestCorrelationMiddleware(), handler.PlatformOrigin(origin))

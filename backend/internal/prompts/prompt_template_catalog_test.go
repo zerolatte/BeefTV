@@ -14,6 +14,8 @@ func TestPromptOperationCatalogContainsProductJobs(t *testing.T) {
 		OperationStoryboardVideo,
 		OperationCharacterExtract,
 		OperationCharacterTurnaround,
+		OperationSceneImage,
+		OperationPropImage,
 		OperationShortDramaOutline,
 		OperationSkillDraft,
 	}

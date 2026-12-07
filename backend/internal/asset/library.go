@@ -27,26 +27,32 @@ type Host interface {
 // Library owns user asset-library metadata: documents, folders, paging and
 // ownership checks. Resource bytes stay on Service / FileStore.
 type Library struct {
-	repo *repository.Repository
-	host Host
+	repo                        *repository.Repository
+	host                        Host
+	refreshGenerationReferences func(string, string) error
 }
 
 func NewLibrary(repo *repository.Repository, host Host) *Library {
 	return &Library{repo: repo, host: host}
 }
 
+// ConfigureAssetGenerationReferences 接入项目领域的权威任务引用刷新，不自行推断任务结果。
+func (l *Library) ConfigureAssetGenerationReferences(refresh func(string, string) error) {
+	l.refreshGenerationReferences = refresh
+}
+
 func (l *Library) WithRepository(repo *repository.Repository) *Library {
 	if l == nil {
 		return NewLibrary(repo, nil)
 	}
-	return &Library{repo: repo, host: l.host}
+	return &Library{repo: repo, host: l.host, refreshGenerationReferences: l.refreshGenerationReferences}
 }
 
 func (l *Library) WithHost(host Host) *Library {
 	if l == nil {
 		return NewLibrary(nil, host)
 	}
-	return &Library{repo: l.repo, host: host}
+	return &Library{repo: l.repo, host: host, refreshGenerationReferences: l.refreshGenerationReferences}
 }
 
 func (l *Library) requireHost() error {

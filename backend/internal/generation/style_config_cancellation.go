@@ -61,7 +61,17 @@ func ApplyGenerationStyleProfile(repo *repository.Repository, userID string, tas
 	if err != nil {
 		return fmt.Errorf("读取项目画风失败：%w", err)
 	}
-	if belongsToProject && shotID == "" {
+	assetID := metadataString(input.Metadata, "assetId")
+	sourceVersionID := metadataString(input.Metadata, "sourceAssetVersionId")
+	assetOperation := metadataString(input.Metadata, "assetOperation")
+	frozenAssetStyle := sourceVersionID != "" && assetID != "" && (assetOperation == "character_turnaround" || assetOperation == "scene_image" || assetOperation == "prop_image")
+	if frozenAssetStyle {
+		version, versionErr := repo.AssetVersionForProject(taskProjectID, sourceVersionID)
+		if versionErr != nil || version.AssetID != assetID {
+			return errors.New("资产生成的冻结版本不属于当前项目")
+		}
+	}
+	if belongsToProject && shotID == "" && !frozenAssetStyle {
 		if strings.TrimSpace(storedProfileJSON) == "" {
 			if strings.TrimSpace(storedPresetID) == "" || strings.TrimSpace(profile.PresetID) != strings.TrimSpace(storedPresetID) {
 				return errors.New("项目画风已发生变化，请返回项目列表后重新打开当前项目再生成")

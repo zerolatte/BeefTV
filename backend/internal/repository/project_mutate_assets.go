@@ -10,54 +10,16 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-func (r *Repository) CreateProjectAssetVersionAndBump(userID, projectID string, asset *model.Asset, version *model.AssetVersion) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		if _, err := requireActiveProjectTx(tx, userID, projectID); err != nil {
-			return err
-		}
-		var linked int64
-		if err := tx.Model(&model.ProjectAssetLink{}).Where("project_id = ? AND asset_id = ?", projectID, asset.ID).Count(&linked).Error; err != nil {
-			return err
-		}
-		if linked == 0 {
-			return gorm.ErrRecordNotFound
-		}
-		var maxVersion int
-		if err := tx.Model(&model.AssetVersion{}).Where("asset_id = ?", asset.ID).Select("COALESCE(MAX(version), 0)").Scan(&maxVersion).Error; err != nil {
-			return err
-		}
-		version.Version = maxVersion + 1
-		if err := tx.Create(version).Error; err != nil {
-			return err
-		}
-		asset.PrimaryVersionID = version.ID
-		asset.Status = model.AssetVersionStatusDraft
-		result := tx.Model(&model.Asset{}).Where("id = ? AND user_id = ?", asset.ID, asset.UserID).Updates(map[string]any{
-			"primary_version_id": asset.PrimaryVersionID, "status": asset.Status, "updated_at": asset.UpdatedAt,
-		})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return gorm.ErrRecordNotFound
-		}
-		return bumpProjectRevisionTx(tx, projectID, asset.UpdatedAt)
-	})
-}
-
 func (r *Repository) UpdateProjectAssetCategoryAndBump(userID, projectID string, expectedRevision int64, asset *model.Asset) error {
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		if _, err := requireActiveProjectTx(tx, userID, projectID); err != nil {
+	return withImmediateTransaction(r.db, func(tx *gorm.DB) error {
+		current, err := ownedProjectAssetTx(tx, userID, projectID, asset.ID)
+		if err != nil {
 			return err
 		}
-		var linked int64
-		if err := tx.Model(&model.ProjectAssetLink{}).Where("project_id = ? AND asset_id = ?", projectID, asset.ID).Count(&linked).Error; err != nil {
+		if err := requireAssetCategoryChangeAllowedTx(tx, *current, asset.Category); err != nil {
 			return err
 		}
-		if linked == 0 {
-			return gorm.ErrRecordNotFound
-		}
-		result := tx.Model(&model.Asset{}).Where("id = ? AND user_id = ?", asset.ID, asset.UserID).Updates(map[string]any{
+		result := tx.Model(&model.Asset{}).Where("id = ? AND user_id = ?", asset.ID, userID).Updates(map[string]any{
 			"category": asset.Category, "updated_at": asset.UpdatedAt,
 		})
 		if result.Error != nil {
@@ -96,6 +58,9 @@ func (r *Repository) MoveProjectAssetActive(userID, projectID, assetID, folderID
 func (r *Repository) UnlinkProjectAssetAndBump(userID, projectID, assetID string) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := requireActiveProjectTx(tx, userID, projectID); err != nil {
+			return err
+		}
+		if err := requireNoAssetGenerationReferencesTx(tx, projectID, assetID); err != nil {
 			return err
 		}
 		var references int64
@@ -257,17 +222,11 @@ func (r *Repository) ConfirmProjectCharacterCandidateActive(userID string, candi
 		if _, err := requireActiveProjectTx(tx, userID, candidate.ProjectID); err != nil {
 			return err
 		}
-		if err := saveCharacterVersionCAS(tx, expectedPrimaryVersionID, asset, version, representations, voice); err != nil {
+		if err := claimAssetCandidateConfirmation(tx, candidate); err != nil {
 			return err
 		}
-		result := tx.Model(&model.ProjectAssetCandidate{}).
-			Where("id = ? AND project_id = ? AND status = ?", candidate.ID, candidate.ProjectID, "pending_confirmation").
-			Updates(map[string]any{"status": candidate.Status, "resolved_asset_id": candidate.ResolvedAssetID, "updated_at": candidate.UpdatedAt})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return gorm.ErrInvalidData
+		if err := saveCharacterVersionCAS(tx, expectedPrimaryVersionID, asset, version, representations, voice); err != nil {
+			return err
 		}
 		return bumpProjectRevisionTx(tx, candidate.ProjectID, candidate.UpdatedAt)
 	})
@@ -276,6 +235,9 @@ func (r *Repository) ConfirmProjectCharacterCandidateActive(userID string, candi
 func (r *Repository) ConfirmProjectAssetCandidateActive(userID string, candidate *model.ProjectAssetCandidate, asset *model.Asset, version *model.AssetVersion, link *model.ProjectAssetLink, createAsset bool) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		if _, err := requireActiveProjectTx(tx, userID, candidate.ProjectID); err != nil {
+			return err
+		}
+		if err := claimAssetCandidateConfirmation(tx, candidate); err != nil {
 			return err
 		}
 		if strings.TrimSpace(link.FolderID) != "" {
@@ -295,15 +257,6 @@ func (r *Repository) ConfirmProjectAssetCandidateActive(userID string, candidate
 		}
 		if err := tx.Where("project_id = ? AND asset_id = ?", link.ProjectID, link.AssetID).FirstOrCreate(link).Error; err != nil {
 			return err
-		}
-		result := tx.Model(&model.ProjectAssetCandidate{}).
-			Where("id = ? AND project_id = ? AND status = ?", candidate.ID, candidate.ProjectID, "pending_confirmation").
-			Updates(map[string]any{"status": candidate.Status, "resolved_asset_id": candidate.ResolvedAssetID, "updated_at": candidate.UpdatedAt})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return gorm.ErrInvalidData
 		}
 		return bumpProjectRevisionTx(tx, candidate.ProjectID, candidate.UpdatedAt)
 	})
@@ -377,6 +330,9 @@ func (r *Repository) ConfirmProjectAssetCandidate(candidate *model.ProjectAssetC
 		if err := requireUnarchivedProjectTx(tx, candidate.ProjectID); err != nil {
 			return err
 		}
+		if err := claimAssetCandidateConfirmation(tx, candidate); err != nil {
+			return err
+		}
 		if createAsset {
 			if err := tx.Create(asset).Error; err != nil {
 				return err
@@ -389,15 +345,6 @@ func (r *Repository) ConfirmProjectAssetCandidate(candidate *model.ProjectAssetC
 		}
 		if err := tx.Where("project_id = ? AND asset_id = ?", link.ProjectID, link.AssetID).FirstOrCreate(link).Error; err != nil {
 			return err
-		}
-		result := tx.Model(&model.ProjectAssetCandidate{}).
-			Where("id = ? AND project_id = ? AND status = ?", candidate.ID, candidate.ProjectID, "pending_confirmation").
-			Updates(map[string]any{"status": candidate.Status, "resolved_asset_id": candidate.ResolvedAssetID, "updated_at": candidate.UpdatedAt})
-		if result.Error != nil {
-			return result.Error
-		}
-		if result.RowsAffected != 1 {
-			return gorm.ErrInvalidData
 		}
 		return tx.Model(&model.Project{}).Where("id = ?", candidate.ProjectID).
 			Updates(map[string]any{"revision": gorm.Expr("revision + 1"), "updated_at": candidate.UpdatedAt}).Error

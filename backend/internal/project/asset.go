@@ -93,6 +93,11 @@ func (s *Service) LinkProjectAsset(userID string, projectID string, req LinkProj
 	if linked {
 		return s.assetSummary(userID, projectID, asset)
 	}
+	if asset.Category != category {
+		if err := s.refreshAssetGenerationReferences(userID, "", asset.ID); err != nil {
+			return AssetSummary{}, err
+		}
+	}
 	now := time.Now()
 	asset.Category = category
 	if asset.Status == "" {
@@ -183,6 +188,9 @@ func (s *Service) UnlinkProjectAsset(userID string, projectID string, assetID st
 	if _, err := s.Active(userID, projectID); err != nil {
 		return err
 	}
+	if err := s.refreshAssetGenerationReferences(userID, projectID, assetID); err != nil {
+		return err
+	}
 	asset, err := s.repo.AssetForUser(userID, assetID)
 	if err != nil {
 		return err
@@ -249,6 +257,11 @@ func (s *Service) UpdateProjectAsset(userID string, projectID string, assetID st
 		if !validAssetCategory(category) {
 			return AssetSummary{}, kernel.BadAuthRequest("不支持的资产业务分类")
 		}
+		if asset.Category != category {
+			if err := s.refreshAssetGenerationReferences(userID, "", asset.ID); err != nil {
+				return AssetSummary{}, err
+			}
+		}
 		asset.Category = category
 		asset.UpdatedAt = time.Now()
 		if err := s.repo.UpdateProjectAssetCategoryAndBump(userID, projectID, project.Revision, asset); err != nil {
@@ -273,30 +286,7 @@ func (s *Service) UpdateProjectAsset(userID string, projectID string, assetID st
 }
 
 func (s *Service) CreateProjectAssetVersion(userID string, projectID string, assetID string, req CreateAssetVersionRequest) (model.AssetVersion, error) {
-	if _, err := s.Active(userID, projectID); err != nil {
-		return model.AssetVersion{}, err
-	}
-	asset, err := s.repo.AssetForUser(userID, assetID)
-	if err != nil {
-		return model.AssetVersion{}, err
-	}
-	definition := strings.TrimSpace(req.DefinitionJSON)
-	if definition == "" {
-		definition = "{}"
-	}
-	if !json.Valid([]byte(definition)) {
-		return model.AssetVersion{}, kernel.BadAuthRequest("资产版本设定必须是有效 JSON")
-	}
-	now := time.Now()
-	version := model.AssetVersion{ID: kernel.NewID(), AssetID: assetID, Status: model.AssetVersionStatusDraft, DefinitionJSON: definition, Prompt: strings.TrimSpace(req.Prompt), Note: strings.TrimSpace(req.Note), CreatedAt: now, UpdatedAt: now}
-	asset.UpdatedAt = now
-	if err := s.repo.CreateProjectAssetVersionAndBump(userID, projectID, asset, &version); err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return model.AssetVersion{}, kernel.BadAuthRequest("素材尚未加入当前项目")
-		}
-		return model.AssetVersion{}, mapProjectWriteError(err)
-	}
-	return version, nil
+	return s.editAssetVersion(userID, projectID, assetID, req)
 }
 
 func (s *Service) ConfirmProjectAssetCandidate(userID string, projectID string, candidateID string, req ConfirmProjectAssetCandidateRequest) (AssetSummary, error) {
@@ -308,7 +298,7 @@ func (s *Service) ConfirmProjectAssetCandidate(userID string, projectID string, 
 		return AssetSummary{}, err
 	}
 	if candidate.Status != "pending_confirmation" {
-		return AssetSummary{}, kernel.BadAuthRequest("资产候选已处理")
+		return s.replayConfirmedAssetCandidate(userID, projectID, candidate, req.AssetID)
 	}
 	now := time.Now()
 	assetID := strings.TrimSpace(req.AssetID)
@@ -334,7 +324,7 @@ func (s *Service) ConfirmProjectAssetCandidate(userID string, projectID string, 
 		candidate.ResolvedAssetID = asset.ID
 		candidate.UpdatedAt = now
 		if saveErr := s.repo.ConfirmProjectCharacterCandidateActive(userID, candidate, expectedPrimary, &nextAsset, &nextVersion, representations, voice); saveErr != nil {
-			return AssetSummary{}, mapProjectWriteError(saveErr)
+			return s.recoverAssetCandidateConfirmation(userID, projectID, candidateID, req.AssetID, saveErr)
 		}
 		return s.assetSummary(userID, projectID, &nextAsset)
 	}
@@ -384,7 +374,7 @@ func (s *Service) ConfirmProjectAssetCandidate(userID string, projectID string, 
 	}
 	link := model.ProjectAssetLink{ID: kernel.NewID(), ProjectID: projectID, AssetID: assetID, FolderID: folderID, Position: position, CreatedAt: now}
 	if err := s.repo.ConfirmProjectAssetCandidateActive(userID, candidate, &asset, &version, &link, createAsset); err != nil {
-		return AssetSummary{}, mapProjectWriteError(err)
+		return s.recoverAssetCandidateConfirmation(userID, projectID, candidateID, req.AssetID, err)
 	}
 	return s.assetSummary(userID, projectID, &asset)
 }
@@ -476,6 +466,9 @@ func (s *Service) assetSummary(userID string, projectID string, asset *model.Ass
 	}
 	storageKey, previewText, source, durationMs := projectAssetPreview(asset.PayloadJSON)
 	summary := AssetSummary{ID: asset.ID, Title: asset.Title, MediaType: asset.Kind, Category: asset.Category, Status: asset.Status, PrimaryVersionID: asset.PrimaryVersionID, VersionCount: len(versions), Usages: usages, FolderID: link.FolderID, Position: link.Position, StorageKey: storageKey, PreviewText: previewText, DurationMs: durationMs, UpdatedAt: asset.UpdatedAt, Source: source}
+	if err := s.addCurrentAssetVersion(&summary, asset); err != nil {
+		return AssetSummary{}, err
+	}
 	if asset.Category == model.AssetCategoryCharacter && asset.PrimaryVersionID != "" {
 		card, cardErr := s.characterCard(userID, asset)
 		if cardErr != nil {

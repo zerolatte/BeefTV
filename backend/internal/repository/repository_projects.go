@@ -540,7 +540,7 @@ func (r *Repository) DeleteProjectAssetFolder(projectID string, folderID string)
 // 事务失败时资产一并回滚，不再留下“有资产无链接”的孤儿资产。
 func (r *Repository) LinkProjectAsset(asset *model.Asset, version *model.AssetVersion, link *model.ProjectAssetLink) (bool, error) {
 	createdLink := false
-	err := r.db.Transaction(func(tx *gorm.DB) error {
+	err := withImmediateTransaction(r.db, func(tx *gorm.DB) error {
 		if _, err := requireActiveProjectTx(tx, asset.UserID, link.ProjectID); err != nil {
 			return err
 		}
@@ -560,6 +560,13 @@ func (r *Repository) LinkProjectAsset(asset *model.Asset, version *model.AssetVe
 		}
 		if created.RowsAffected == 0 {
 			return nil
+		}
+		var current model.Asset
+		if err := tx.First(&current, "id = ? AND user_id = ?", asset.ID, asset.UserID).Error; err != nil {
+			return err
+		}
+		if err := requireAssetCategoryChangeAllowedTx(tx, current, asset.Category); err != nil {
+			return err
 		}
 		createdLink = true
 		if version != nil {

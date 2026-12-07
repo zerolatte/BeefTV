@@ -10,6 +10,7 @@ type Projection struct {
 	ResultState string
 	Outcome     localtask.Outcome
 	Stage       string
+	Failure     *localtask.FailureView
 	Err         error
 }
 
@@ -23,6 +24,10 @@ func ProjectWithFacts(task model.Task, stored []localtask.CanonicalOutput, loadE
 			facts.Unreadable = true
 		}
 		projection.Outcome = localtask.ComputeOutcome(task, projection.ResultState, facts)
+		projection.Failure = localtask.ReconciledFailureView(task, projection.Outcome)
+		if projection.Failure != nil {
+			projection.Stage = projection.Failure.Stage
+		}
 	}()
 	parsed, unusable := localtask.InspectResultJSON(task.ResultJSON, task.Type)
 	if loadErr != nil {

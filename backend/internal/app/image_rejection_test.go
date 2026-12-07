@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"infinite-canvas/backend/internal/generation"
-	"infinite-canvas/backend/internal/mediaattempt"
 	"infinite-canvas/backend/internal/model"
 )
 
@@ -204,7 +203,7 @@ func TestHistoricalImageRejectionDoesNotInferMissingResponseEvidence(t *testing.
 		{StatusCode: 400, Body: `{"id":"accepted-job","error":{"code":"invalid_request","message":"invalid size"}}`},
 		{StatusCode: 400, Body: `{"data":{"id":"accepted-job"},"error":{"code":"invalid_request","message":"invalid size"}}`},
 	} {
-		if mediaattempt.DefiniteImageInputRejection(cause) {
+		if generation.DefiniteImageRejection(cause) {
 			t.Fatal("fixture must retain uncertainty in the live response")
 		}
 		// The stored summary omits replay headers and JSON id fields. It cannot

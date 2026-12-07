@@ -321,6 +321,9 @@ func (r *Repository) CreateTaskWithActiveLimit(task *model.Task, limit int) erro
 		if err := registerProductionAdmissionTx(tx, task); err != nil {
 			return err
 		}
+		if err := registerAssetGenerationAdmissionTx(tx, task); err != nil {
+			return err
+		}
 		if err := tx.Create(task).Error; err != nil {
 			if task.ClientOperationID != nil && isUniqueConstraint(err) {
 				var existing model.Task
