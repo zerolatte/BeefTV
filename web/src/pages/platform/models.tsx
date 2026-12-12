@@ -4,6 +4,7 @@ import { Alert, App, Button, Input, Select, Spin } from "antd";
 import { Network, Plus } from "lucide-react";
 import { EmptyState } from "@/components/ui/product/empty-state/empty-state";
 import { PaginationBar } from "@/components/layout/workspace-page";
+import { hydrateLocalModelConfig } from "@/components/workspace/workspace-bootstrap-hydrator";
 import { getPlatformChannels, type PlatformChannel, type PlatformChannelPage } from "@/services/api/platform-models";
 import { PlatformPanel } from "./platform-panel";
 import { PlatformChannelCard } from "./model-admin-channel-card";
@@ -46,6 +47,7 @@ export function ModelAdmin() {
     }, [channels.data, focusChannel]);
     function refresh() {
         void client.invalidateQueries({ queryKey: ["platform-channels"] });
+        void hydrateLocalModelConfig().catch(() => undefined);
     }
     function deleted(channel: PlatformChannel) {
         setDeleting(null);
