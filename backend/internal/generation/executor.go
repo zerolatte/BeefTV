@@ -126,7 +126,11 @@ func Execute(ctx context.Context, input Input) (map[string]any, error) {
 			}
 		}
 		if err := HydrateMedia(ctx, userID, &input, MediaHydrationPolicyFor(ctx, input)); err != nil {
-			return nil, err
+			var prepErr RequestPreparationError
+			if errors.As(err, &prepErr) {
+				return nil, err
+			}
+			return nil, RequestPreparationError{Cause: err}
 		}
 		if runtime.Config != nil {
 			if err := runtime.Config.SyncArkPrivateAssets(ctx, userID, &input); err != nil {

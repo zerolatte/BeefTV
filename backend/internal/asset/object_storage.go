@@ -17,6 +17,9 @@ import (
 // ConfigureObjectStorage 仅在组合根启动路由与工作线程前调用。
 func (s *Service) ConfigureObjectStorage(store ObjectStorage) { s.objects = store }
 
+// HasObjectStorage 报告当前资源服务是否已接入对象存储。
+func (s *Service) HasObjectStorage() bool { return s != nil && s.objects != nil }
+
 func (s *Service) selectStorage(r *model.Resource) error {
 	if s.objects == nil {
 		r.Provider = "local"

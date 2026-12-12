@@ -56,7 +56,10 @@ func (p appResourcePort) HTTPSPublicURL(info generation.ResourceInfo, expiresAt 
 }
 
 func (p appResourcePort) LocalMode() bool {
-	return p.service != nil && p.service.IsLocalMode()
+	if p.service == nil || !p.service.IsLocalMode() {
+		return false
+	}
+	return !p.service.resourceDomain().HasObjectStorage()
 }
 
 type appLimitsPort struct{ service *Service }
